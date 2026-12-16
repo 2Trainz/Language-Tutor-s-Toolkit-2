@@ -912,6 +912,23 @@ ok(159, "shareable: no user name in the voice path, backup off without its confi
    "expanduser" in _sv and "\\Users\\" not in _sv.split("VV_EXE =")[1].split("\n")[0]
    and '"state": "off"' in _bk and 'cfg.get("commit")' in _bk and '"push"' not in _ex and "data/*" in _ex)
 
+# 2026-12-16: where the language lives (#160): every fix says where its problem comes from; a fix applied in code
+# names the place, and LANGUAGE.md's map points only at names that exist.
+import patches as _P
+_rows = [r for fn in os.listdir(_P.PDIR) if fn.endswith(".jsonl") for r in _P.load(fn[:-6])]
+_where_bad = [r["id"] for r in _rows if r.get("where") and (
+    not os.path.isfile(os.path.join(HERE, r["where"].split()[0]))
+    or r["where"].split()[1] not in open(os.path.join(HERE, r["where"].split()[0]), encoding="utf-8").read())]
+_lang = open(os.path.join(HERE, "LANGUAGE.md"), encoding="utf-8").read()
+_map_bad = []
+for _f, _n in re.findall(r"`([\w/.-]+\.(?:py|txt|html))(?:: (\w+))?`", _lang):
+    _fp = os.path.join(HERE, _f)
+    if not os.path.isfile(_fp) or (_n and not re.search(r"\b" + _n + r"\b", open(_fp, encoding="utf-8").read())):
+        _map_bad.append(f"{_f}: {_n}")
+ok(160, "every fix to a shared resource says where its problem comes from; code-applied fixes and the language map point at names that exist",
+   all(r.get("cause") for r in _rows) and not _where_bad and not _map_bad, (_where_bad, _map_bad,
+   [r["id"] for r in _rows if not r.get("cause")]))
+
 # ---- the ledger: how the patches pile up
 print()
 rows = []

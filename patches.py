@@ -14,7 +14,19 @@ When a source is rebuilt, every patch is checked against it:
         far more or far fewer -> look
 Each build writes data/patches/status/<source>.json; `patches.py report` reads them all.
 
-Run:  python -X utf8 patches.py report   |   python -X utf8 patches.py list [source]
+Two optional fields say where a problem comes from, so the fixes can be sorted when the tool is moved to another
+language pair (LANGUAGE.md):
+  cause      shares that add up to 1 over
+               ja      Japanese itself (one spelling, several words; readings that change in context; kana-only words)
+               en      English itself (one English word for several Japanese ones; a gloss that asks for another word)
+               source  the resource's own choice or error, true of no language (a sense order, a count's genre skew)
+               tool    a program between the language and us (the tagger's splits, the listener, the voice)
+             An estimate, written with the fix: most problems have more than one side, seldom in equal parts.
+  cause_why  one line on how the shares were judged
+  where      for a fix applied by code rather than at a build: the file and name that apply it (check_patches
+             confirms the name still exists, so a fix can't vanish into a refactor unseen)
+
+Run:  python -X utf8 patches.py report   |   list [source]   |   causes
 """
 import collections, datetime, hashlib, json, os, sys
 
@@ -36,6 +48,7 @@ CATEGORIES = (
     "frequency artefact",     # the rank misleads (genre skew, split compounds, fragments)
     "tokenizer split",        # the splitter cuts or joins a word wrongly
 )
+CAUSES = ("ja", "en", "source", "tool")
 REQUIRED = ("id", "v", "source", "kind", "category", "why", "verify", "status", "found_by", "at", "source_version")
 
 
@@ -60,7 +73,35 @@ def validate(p):
         raise ValueError(f"patch {p['id']}: an item patch needs target, field, as_found, fixed_to")
     if p["kind"] == "rule" and not all(k in p for k in ("rule", "does", "touches")):
         raise ValueError(f"patch {p['id']}: a rule patch needs rule, does, touches")
+    if "cause" in p:
+        c = p["cause"]
+        if not isinstance(c, dict) or set(c) - set(CAUSES) or abs(sum(c.values()) - 1) > 0.011 or not p.get("cause_why"):
+            raise ValueError(f"patch {p['id']}: cause must be shares of {CAUSES} adding up to 1, with cause_why")
     return p
+
+
+def cause_text(c):
+    return " ".join(f"{k} {round(v * 100)}%" for k, v in sorted(c.items(), key=lambda x: -x[1]) if v) if c else "cause not judged"
+
+
+def causes():
+    """Every patch's cause shares summed, by source and overall: where the work comes from."""
+    out, total, n_all, none = [], collections.Counter(), 0, 0
+    for fn in sorted(os.listdir(PDIR)) if os.path.isdir(PDIR) else []:
+        if fn.endswith(".jsonl"):
+            ps, c = load(fn[:-6]), collections.Counter()
+            for x in ps:
+                if x.get("cause"):
+                    c.update(x["cause"])
+                else:
+                    none += 1
+            n_all += len(ps)
+            total.update(c)
+            out.append(f"{fn[:-6]}: " + cause_text({k: v / max(1, sum(c.values())) for k, v in c.items()}) +
+                       f" (over {sum(1 for x in ps if x.get('cause'))} of {len(ps)})")
+    out.append("all: " + cause_text({k: v / max(1, sum(total.values())) for k, v in total.items()}) +
+               f" (over {n_all - none} of {n_all} patches)")
+    return "\n".join(out)
 
 
 def load(source):
@@ -141,7 +182,10 @@ def report():
         for cat, n in collections.Counter(p["category"] for p in ps).most_common():
             lines.append(f"  {cat}: {n}")
         for p in ps:
-            s = state.get(p["id"], {}).get("state", "not checked yet")
+            s = state.get(p["id"], {}).get("state") or ("applied in code (check_patches confirms it is still there)"
+                                                      if p.get("where") else "not checked yet")
+            if s.startswith("applied in code"):
+                continue
             if s != "applied":
                 lines.append(f"  ! {p['id']} ({p['kind']}, {p['category']}): {s}")
     return "\n".join(lines) or "no patches"
@@ -155,6 +199,9 @@ if __name__ == "__main__":
         for fn in sorted(os.listdir(PDIR)):
             if fn.endswith(".jsonl") and (len(sys.argv) < 3 or fn[:-6] == sys.argv[2]):
                 for p in load(fn[:-6]):
-                    print(f"{p['id']} [{p['status']}] {p['kind']} · {p['category']} · {p.get('rule') or p.get('target')}: {p['why']}")
+                    print(f"{p['id']} [{p['status']}] {p['kind']} · {p['category']} · {p.get('rule') or p.get('target')}"
+                          f" · {cause_text(p.get('cause'))}: {p['why']}")
+    elif cmd == "causes":
+        print(causes())
     else:
-        raise SystemExit("patches.py report | list [source]")
+        raise SystemExit("patches.py report | list [source] | causes")

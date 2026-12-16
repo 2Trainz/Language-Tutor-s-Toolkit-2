@@ -23,6 +23,9 @@ that part, locally:
 
 Fixes to the shared resources it uses (dictionary, word list, sentences) are kept as data in `data/patches/`, with
 what was found, what it was fixed to and how to check it, so they can be shipped and dropped when the source improves.
+Each fix also estimates how much of its problem is Japanese's, English's, the resource's or a tool's.
+[LANGUAGE.md](LANGUAGE.md) maps where every piece of language knowledge lives, layer by layer, for moving the
+tool to another language pair.
 
 ## What it needs
 
