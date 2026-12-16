@@ -1,0 +1,3 @@
+# The listener (hear.py) runs in its own environment, .venv-hear, with a CUDA GPU.
+faster-whisper
+numpy

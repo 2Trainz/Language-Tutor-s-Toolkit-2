@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe</title>
+<style>
+  :root { --bg: #f7f6f2; --fg: #1d1d1b; --mute: #77756f; --line: #dcd9d0; --ok: #2f7d4f; --no: #b8432f; --hi: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1b1a; --fg: #ecebe6; --mute: #9b9990; --line: #3a3936; --ok: #6cc08b; --no: #e07a64; --hi: #252523; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.5 system-ui, "Segoe UI", "Yu Gothic UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 2rem 1.2rem 4rem; }
+  .top { display: flex; justify-content: space-between; color: var(--mute); font-size: .85rem; margin-bottom: 1.6rem; }
+  .big { font-size: 3rem; text-align: center; margin: 1.2rem 0 .4rem; font-family: "Yu Gothic", "Meiryo", sans-serif; }
+  .mid { font-size: 1.6rem; text-align: center; margin: .6rem 0; font-family: "Yu Gothic", "Meiryo", sans-serif; }
+  .center { text-align: center; }
+  .mute { color: var(--mute); }
+  .small { font-size: .85rem; }
+  .ch { display: block; width: 100%; text-align: left; margin: .45rem 0; padding: .7rem 1rem; border: 1px solid var(--line);
+        border-radius: 10px; background: var(--hi); color: var(--fg); font: inherit; cursor: pointer; }
+  .ch b { display: inline-block; width: 1.8rem; color: var(--mute); }
+  .ch.right { border-color: var(--ok); box-shadow: inset 4px 0 var(--ok); }
+  .ch.wrong { border-color: var(--no); box-shadow: inset 4px 0 var(--no); }
+  button.main { padding: .6rem 1.4rem; border-radius: 10px; border: 0; background: var(--fg); color: var(--bg); font: inherit; cursor: pointer; }
+  button.plain { padding: .5rem 1rem; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); font: inherit; cursor: pointer; }
+  .keys { color: var(--mute); font-size: .8rem; text-align: center; margin-top: 1rem; }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 .35rem; font-size: .8rem; }
+  .mark { font-size: 2rem; text-align: center; }
+  .ok { color: var(--ok); } .no { color: var(--no); }
+  table { border-collapse: collapse; margin: .6rem auto; } td { padding: .2rem .7rem; border-bottom: 1px solid var(--line); }
+  textarea { width: 100%; font: inherit; padding: .5rem; border-radius: 8px; border: 1px solid var(--line); background: var(--hi); color: var(--fg); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: .3rem; }
+  .bar i { display: block; height: 100%; background: var(--fg); }
+  #pz { display: none; position: fixed; inset: 0; background: var(--bg); z-index: 9; align-items: center; justify-content: center; flex-direction: column; }
+  .rv { display: flex; align-items: baseline; gap: .7rem; padding: .35rem 0; border-bottom: 1px solid var(--line); }
+  .rv .j { font-family: "Yu Gothic", "Meiryo", sans-serif; font-size: 1.15rem; }
+  .ex td { font-size: .9rem; vertical-align: top; } .ex .why { color: var(--mute); font-size: .8rem; }
+</style>
+</head>
+<body>
+<main id="app"><p class="mute">Loading…</p></main>
+<div id="pz"><div class="mid">Paused</div><p class="mute">The clock is stopped. <kbd>P</kbd> to go on.</p><button class="plain" id="pzb">Go on</button></div>
+<script>
+// The probe runner's page (probe.py, CORE.md). It plays the first waiting probe brief: one item at a time, picked by
+// the server as it goes; every answer is saved into the picture when you leave its answer screen.
+const Q = new URLSearchParams(location.search);
+const BASE = {dry: Q.get("dry") ? 1 : 0, learner: Q.get("learner") || "", lang: Q.get("lang") || ""};
+const $ = id => document.getElementById(id), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const app = $("app");
+let B = null, part = 0, used = [], tPart = 0, tAll = 0, items = 0, q = null, tShown = 0, fShown = 0, replays = 0, onKey = null, voice = "voicevox", audioEl = null;
+
+async function api(p, d = {}) {
+  const r = await fetch(p, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({...BASE, ...d})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+let audioDone = null;  // a stopped sound still counts as finished, so a pause mid-word never strands the choices
+function stopAudio() { if (audioEl) { audioEl.pause(); audioEl = null; } speechSynthesis.cancel(); if (audioDone) { const f = audioDone; audioDone = null; f(); } }
+async function play(text, rate = 1) {
+  stopAudio();
+  const r = await fetch("/api/probe/audio", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, rate})}).catch(() => null);
+  if (r && r.ok) {
+    voice = "voicevox";
+    audioEl = new Audio(URL.createObjectURL(await r.blob()));
+    const a = audioEl;
+    return new Promise(res => { audioDone = res; a.onended = res; a.onerror = res; a.play().catch(res); });
+  }
+  voice = "browser";  // the engine is down: the browser's voice, and the evidence says so
+  return new Promise(res => { audioDone = res; const u = new SpeechSynthesisUtterance(text); u.lang = "ja-JP"; u.rate = rate; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+}
+let paused = 0, running = false;  // running: a part is on, so the clock and the pause key matter
+function pause(on) {
+  if (on && !paused && running) { stopAudio(); paused = Date.now(); $("pz").style.display = "flex"; }
+  else if (!on && paused) { const dt = Date.now() - paused; tPart += dt; if (tShown) tShown += dt; if (fShown) fShown += dt; paused = 0; $("pz").style.display = "none"; }
+}
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA") return;
+  if (e.key.toLowerCase() === "p" && running) { pause(!paused); e.preventDefault(); return; }
+  if (paused || !onKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (onKey(k)) e.preventDefault();
+});
+const P = () => B.parts[part];
+const NAME = {hear: "by ear", read: "reading", say: "said from the English"}, FMT = {word: "words", sentence: "sentences", pairs: "sound pairs", spot: "a word in a sentence", say: "words"};
+const STEP = {say: "From the English: say the word", "pick-word": "From the English: pick the word", "tell-meaning": "From the sound: say what it means"};
+const partName = p => p.format === "pairs" ? "Sound pairs: which did you hear?" : STEP[p.format] ? STEP[p.format] + (p.label ? ` (${p.label})` : "")
+  : `${FMT[p.format || "word"]} ${NAME[p.skill || "hear"]}${p.label ? ` (${p.label})` : p.same_as === undefined ? "" : typeof p.same_as === "object" ? " (the words from an earlier map)" : " (the same words again)"}`;
+const ASK = {sentence: "a sentence: what does it say?", pairs: "which did you hear?", spot: "a sentence: which of these meanings was in it?", word: "what does it mean?"};
+function topBar() {
+  const p = P(), left = Math.max(0, p.minutes * 60 - (Date.now() - tPart) / 1000);
+  return `<div class="top"><span>${esc(B.title || B.id)} · part ${part + 1} of ${B.parts.length}: ${esc(partName(p))}${BASE.dry ? " · DRY RUN" : ""}</span>
+    <span>item ${items + 1} · ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} left</span></div>`;
+}
+
+async function init() {
+  let r;
+  try { r = await api("/api/probe/briefs"); } catch (e) { app.innerHTML = `<p>Could not reach the tutor: ${esc(e.message)}</p>`; return; }
+  B = r.pending[0];
+  if (!B) { app.innerHTML = `<p class="center" style="margin-top:3rem">No probe is waiting. Claude writes one when it's time.</p>`; return; }
+  let lc = "";
+  try {
+    const h = await fetch("/api/health").then(x => x.json()), c = h.listener_check || {};
+    lc = c.state === "done" ? `<p class="small ${c.missed && c.missed.length ? "" : "mute"}">The listener's check (${esc((c.at || "").slice(11, 16))}): Japanese ${c.right_ja}/${c.n_ja}, English ${c.right_en}/${c.n_en}${c.missed && c.missed.length ? `. It missed: ${esc(c.missed.join("; "))}. When it mishears you, <kbd>N</kbd> corrects it.` : "."}</p>`
+      : `<p class="small no">The listener's check: ${esc(c.state || "unknown")}${c.why ? " (" + esc(c.why) + ")" : ""}. Speaking still works; check what it heard.</p>`;
+  } catch {}
+  app.innerHTML = `<h2>${esc(B.title || B.id)}</h2>${B.note ? `<p>${esc(B.note)}</p>` : ""}${lc}
+    <ol>${B.parts.map(p => `<li>${esc(partName(p))} · about ${p.minutes} min</li>`).join("")}</ol>
+    <p class="small mute">Answer what you know; press <kbd>D</kbd> for "don't know" rather than guessing. A wrong answer is as useful as a right one: it shows where to work. Every answer is saved as you go; <kbd>P</kbd> pauses (the clock stops), <kbd>Esc</kbd> stops early and keeps what's done. At the end you can look through everything you missed.</p>
+    <div class="center"><button class="main" id="go">Start ›</button></div><div class="keys"><kbd>Enter</kbd> start</div>`;
+  const go = () => { tAll = Date.now(); startPart(); };
+  $("go").onclick = go; onKey = k => k === "Enter" ? (go(), true) : false;
+}
+function startPart() { tPart = Date.now(); items = 0; running = true; nextItem(); }
+
+async function nextItem() {
+  const p = P();
+  if ((Date.now() - tPart) / 1000 >= p.minutes * 60 || items >= (p.max_items || 999)) {
+    part++; running = false;
+    if (part >= B.parts.length) return finish(false);
+    app.innerHTML = `<p class="center" style="margin-top:3rem">Next: <b>${esc(partName(P()))}</b>, about ${P().minutes} min.</p>
+      <div class="center"><button class="main" id="go">Go on ›</button></div><div class="keys"><kbd>Enter</kbd></div>`;
+    $("go").onclick = startPart; onKey = k => k === "Enter" ? (startPart(), true) : false;
+    return;
+  }
+  onKey = null;
+  try { q = await api("/api/probe/next", {brief: B.id, part, used}); }
+  catch (e) { app.innerHTML = `<p>Couldn't get the next item: ${esc(e.message)}</p><button class="plain" onclick="nextItem()">Try again</button>`; return; }
+  if (q.done) { tPart = -1e13; return nextItem(); }  // a part that asks a fixed set of words has run out of them
+  used.push(q.key); replays = 0;
+  if (q.kind === "say") { say = {tries: [], dk: false, hinted: false}; return sayAsk(0); }
+  if (q.kind === "tell-meaning") { say = {tries: [], dk: false, hinted: false}; return tellAsk(); }
+  if (q.kind === "check") return checkAsk();
+  const hear = q.skill === "hear";
+  app.innerHTML = `${topBar()}${hear ? `<div class="big">🔊</div><div class="center mute">${ASK[q.kind] || ASK.word}</div>`
+      : q.kind === "pick-word" ? `<div class="mid" style="margin-top:1.4rem">${esc(q.cue)}</div><div class="center mute small">${esc(POSNAME[q.pos] || "")}</div><div class="center mute" style="margin-top:.6rem">which word is it?</div>`
+      : `<div class="big">${esc(q.show_text)}</div><div class="center mute">${q.kind === "sentence" ? "what does it say?" : q.kind === "spot" ? "which of these meanings is in it?" : "what does it mean?"}</div>`}
+    <div id="chs" style="margin-top:1.2rem;visibility:hidden">${q.choices.map((c, i) => `<button class="ch" data-i="${i}"><b>${i + 1}</b>${esc(c.text)}${c.sub && c.sub !== c.text ? ` <span class="mute">${esc(c.sub)}</span>` : ""}</button>`).join("")}
+      <button class="ch" data-i="dk"><b>D</b><span class="mute">don't know</span></button></div>
+    <div class="keys">${q.choices.map((_, i) => `<kbd>${i + 1}</kbd>`).join(" ")} · <kbd>D</kbd> don't know${hear ? " · <kbd>R</kbd> hear it again" : ""} · <kbd>P</kbd> pause · <kbd>Esc</kbd> stop</div>`;
+  app.querySelectorAll(".ch").forEach(b => b.onclick = () => choose(b.dataset.i === "dk" ? "dk" : +b.dataset.i));
+  const show = () => { $("chs").style.visibility = "visible"; tShown = Date.now(); };
+  onKey = k => {
+    if (k === "Escape") { finish(true); return true; }
+    if (k === "r" && hear) { replays++; play(q.play, P().rate || 1); return true; }
+    if (!tShown || $("chs").style.visibility !== "visible") return false;
+    if (k === "d" || k === "0") { choose("dk"); return true; }
+    const n = +k; if (n >= 1 && n <= q.choices.length) { choose(n - 1); return true; }
+    return false;
+  };
+  tShown = 0;
+  if (hear) { await play(q.play, p.rate || 1); }
+  show();
+}
+
+// ---- recall (format say): the meaning in English, he says the word. Space starts and stops the mic.
+let say = null, recStream = null, recorder = null, recChunks = [], recTimer = 0;
+async function recStart() {
+  recStream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
+  recChunks = []; recorder = new MediaRecorder(recStream);
+  recorder.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+  recorder.start();
+}
+function recStop() {
+  return new Promise(res => {
+    const r = recorder, st = recStream; recorder = null; recStream = null; clearTimeout(recTimer);
+    const done = () => { try { st && st.getTracks().forEach(t => t.stop()); } catch {} res(recChunks.length ? new Blob(recChunks, {type: (r && r.mimeType) || "audio/webm"}) : null); };
+    if (!r || r.state === "inactive") return done();
+    r.onstop = done; try { r.stop(); } catch { done(); }
+  });
+}
+async function wav16k(blob) {  // any recording -> 16 kHz mono 16-bit wav, base64
+  const ctx = new AudioContext(); let buf;
+  try { buf = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
+  const n = Math.max(1, Math.ceil(buf.duration * 16000)), off = new OfflineAudioContext(1, n, 16000);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const x = (await off.startRendering()).getChannelData(0);
+  const b = new ArrayBuffer(44 + x.length * 2), v = new DataView(b), str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + x.length * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, x.length * 2, true);
+  for (let i = 0; i < x.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i])) * 32767, true);
+  const u = new Uint8Array(b); let bin = "";
+  for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
+  return btoa(bin);
+}
+const heardLine = t => !t ? "" : t.verdict === "silent" ? "heard nothing" : `${t.typed ? "typed" : "heard"}: <b class="j">${esc(t.ja || t.en)}</b>${t.ja && t.kana && /[\u4e00-\u9fff]/.test(t.ja) ? ` <span class="mute">${esc(t.kana)}</span>` : ""}`;
+function sayAsk(stage) {  // stage 0: cold; stage 1: after the hint
+  const p = P(), w = q.word;
+  let recording = false, typing = false, tAsk = Date.now(), tSpeak = 0;
+  if (stage === 0) tShown = tAsk;
+  const status = (t) => { const e = $("st"); if (e) e.innerHTML = t; };
+  app.innerHTML = `${topBar()}<div class="mid" style="margin-top:1.4rem">${esc(q.cue)}</div>
+    <div class="center mute small">${esc(POSNAME[q.pos] || "")}</div>
+    ${stage === 1 ? `<div class="big" style="letter-spacing:.2em">${esc(q.hint)}</div><div class="center mute small">${q.morae} sounds · ${say.tries.length ? heardLine(say.tries[0]) : "first try: don't know"}</div>` : `<div class="center" style="margin:1.4rem 0">Say it in Japanese.</div>`}
+    <div id="st" class="center" style="min-height:2rem;margin-top:1rem"></div>
+    <div id="ty" style="display:none;margin-top:.6rem"><input id="tyi" style="width:100%;font:inherit;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:var(--hi);color:var(--fg)" placeholder="type it (kana or kanji), Enter"></div>
+    <div class="keys"><kbd>Space</kbd> speak, <kbd>Space</kbd> again when done · <kbd>D</kbd> don't know${stage === 0 && p.hint !== false ? " (a hint comes next)" : ""} · <kbd>T</kbd> type it instead · <kbd>P</kbd> pause · <kbd>Esc</kbd> stop</div>`;
+  const judge = async (payload) => {
+    status("<span class='mute'>listening to it…</span>");
+    let r;
+    try { r = await api("/api/probe/say", {show: w.show, kana: w.kana, item: q.item, rivals: q.rivals || [], ...payload}); }
+    catch (e) { r = {error: e.message}; }
+    if (r.error && !r.verdict) { status(`<span class="no">${esc(r.error)}</span> · <kbd>Space</kbd> try again · <kbd>T</kbd> type it`); onKey = keys; return; }
+    say.tries.push({stage, verdict: r.verdict, ja: r.ja || "", en: r.en || "", kana: r.kana || "", rival: r.rival || null, typed: payload.typed !== undefined, ms: tSpeak ? tSpeak - tAsk : Date.now() - tAsk});
+    if (p.reveal === false) {  // blind: nothing about the word is shown; he only confirms what the listener heard
+      if (r.verdict !== "match" && stage === 0 && p.hint !== false) return confirmHeard(() => { say.hinted = true; sayAsk(1); });
+      return confirmHeard(() => save({say: {tries: say.tries, hinted: say.hinted, dk: say.dk}}));
+    }
+    if (r.verdict === "match") return sayReveal(stage === 0 ? "cold" : "hint");
+    if (stage === 0 && p.hint !== false) { say.hinted = true; return sayAsk(1); }
+    sayReveal("no");
+  };
+  const keys = k => {
+    if (typing) return false;
+    if (k === "Escape") { if (recording) recStop(); finish(true); return true; }
+    if (k === " ") {
+      if (!recording) {
+        onKey = null;
+        recStart().then(() => { recording = true; tSpeak = Date.now(); status("<b class='no'>●</b> listening… <kbd>Space</kbd> when done"); onKey = keys;
+          recTimer = setTimeout(() => keys(" "), 8000); })
+          .catch(e => { status(`<span class="no">no microphone: ${esc(e.message)}</span> · <kbd>T</kbd> type it`); onKey = keys; });
+        return true;
+      }
+      recording = false; onKey = null;
+      recStop().then(async blob => { if (!blob || blob.size < 1500) return judge({typed: ""}); judge({wav: await wav16k(blob)}); });
+      return true;
+    }
+    if (k === "d" && !recording) {
+      onKey = null;
+      if (stage === 0) { say.dk = true; if (p.hint !== false) { say.hinted = true; return sayAsk(1), true; } }
+      if (p.reveal === false) { save({say: {tries: say.tries, hinted: say.hinted, dk: say.dk}}); return true; }
+      sayReveal("no"); return true;
+    }
+    if (k === "t" && !recording) {
+      typing = true; $("ty").style.display = "block"; const i = $("tyi"); i.focus();
+      i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); typing = false; onKey = null; tSpeak = Date.now(); judge({typed: i.value}); } if (e.key === "Escape") { typing = false; $("ty").style.display = "none"; } e.stopPropagation(); };
+      return true;
+    }
+    return false;
+  };
+  onKey = keys;
+}
+// What the listener heard, put back to him: Enter if right; N to type what he really said (judged again, marked fixed).
+// The word asked is never shown here, so a later step can't be primed by it.
+function confirmHeard(then) {
+  const t = say.tries[say.tries.length - 1], meaning = q.kind === "tell-meaning";
+  const line = t.verdict === "silent" ? "It heard nothing." : `It heard: <b class="${meaning ? "" : "j"}">${esc(meaning ? t.en : (t.ja || t.en))}</b>`;
+  app.innerHTML = `${topBar()}<div class="mid" style="margin-top:1.6rem">${line}</div>
+    <p class="center mute">${t.typed ? "You typed it." : "Is that what you said?"}</p>
+    <div id="ty" style="display:none;margin-top:.6rem"><input id="tyi" style="width:100%;font:inherit;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:var(--hi);color:var(--fg)" placeholder="${meaning ? "type what you said (English)" : "type what you said (kana)"}, Enter"></div>
+    <div class="keys"><kbd>Enter</kbd> ${t.verdict === "silent" ? "go on" : "yes"} · <kbd>N</kbd> no, type what I said · <kbd>Esc</kbd> stop</div>`;
+  if (t.typed) return then();  // nothing to confirm: he typed it
+  let typing = false;
+  onKey = k => {
+    if (typing) return false;
+    if (k === "Enter") { onKey = null; then(); return true; }
+    if (k === "Escape") { finish(true); return true; }
+    if (k === "n") {
+      typing = true; $("ty").style.display = "block"; const i = $("tyi"); i.focus();
+      i.onkeydown = async e => {
+        e.stopPropagation();
+        if (e.key !== "Enter") return;
+        e.preventDefault(); onKey = null;
+        let r;
+        try { r = await api("/api/probe/say", meaning ? {mode: "meaning", senses: q.senses, item: q.item, typed: i.value}
+                                                 : {show: q.word.show, kana: q.word.kana, item: q.item, rivals: q.rivals || [], typed: i.value}); }
+        catch (er) { r = {verdict: "other", ja: meaning ? "" : i.value, en: meaning ? i.value : ""}; }
+        Object.assign(t, {verdict: r.verdict, ja: r.ja || "", en: r.en || (meaning ? i.value : ""), kana: r.kana || "", rival: r.rival || null, fixed: true});
+        then();
+      };
+      return true;
+    }
+    return false;
+  };
+}
+
+// ---- a known-answer check: he reads a shown word aloud. It tests the listener (and sometimes shows a planted wrong
+// hearing, to see whether it gets caught); it's never counted as what he knows.
+function checkAsk() {
+  let recording = false, tAsk = Date.now();
+  const en = q.mode === "en", status = t => { const e = $("st"); if (e) e.innerHTML = t; };
+  app.innerHTML = `${topBar()}<div class="center mute small" style="margin-top:1rem">A check on the listener, not on you: read this aloud${en ? " (in English)" : ""}.</div>
+    <div class="big${en ? "" : " j"}">${esc(q.text)}</div>${q.kana ? `<div class="center mute">${esc(q.kana)}</div>` : ""}
+    <div id="st" class="center" style="min-height:2rem;margin-top:1rem"></div>
+    <div class="keys"><kbd>Space</kbd> speak, <kbd>Space</kbd> again when done · <kbd>S</kbd> skip · <kbd>Esc</kbd> stop</div>`;
+  const done = (r, shown, corrected) => {
+    const c = {heard: r.ja || r.en || "", p: r.p, verdict: r.verdict, shown, corrected, ms: Date.now() - tAsk};
+    if (r.verdict === "silent" && !q.plant && corrected === null) return save({check: {...c, verdict: "skipped"}});  // nothing said, and he agrees: no data
+    const right = r.verdict === "match", caught = corrected !== null;
+    const msg = q.plant ? (caught ? "✓ That one was a planted mistake, and you caught it." : "That one was a planted mistake: it slipped by. That's what these are for.")
+      : !right ? (caught ? "✓ The listener really did get that one wrong, and you caught it." : `The listener got that one wrong (it heard ${esc(c.heard || "nothing")}), and it slipped by.`) : "";
+    if (!msg) return save({check: c});
+    app.innerHTML = `${topBar()}<div class="mid" style="margin-top:2rem">${msg}</div><div class="keys"><kbd>Enter</kbd> go on</div>`;
+    onKey = k => k === "Enter" || k === " " ? (onKey = null, save({check: c}), true) : false;
+  };
+  const confirm = r => {
+    const heard = r.verdict === "silent" ? "" : (r.ja || r.en || ""), shown = q.plant || heard;
+    app.innerHTML = `${topBar()}<div class="mid" style="margin-top:1.6rem">${shown ? `It heard: <b class="${en ? "" : "j"}">${esc(shown)}</b>` : "It heard nothing."}</div>
+      <p class="center mute">Is that what you said?</p>
+      <div id="ty" style="display:none;margin-top:.6rem"><input id="tyi" style="width:100%;font:inherit;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:var(--hi);color:var(--fg)" placeholder="type what you said, Enter"></div>
+      <div class="keys"><kbd>Enter</kbd> yes · <kbd>N</kbd> no, type what I said · <kbd>Esc</kbd> stop</div>`;
+    let typing = false;
+    onKey = k => {
+      if (typing) return false;
+      if (k === "Enter") { onKey = null; done(r, shown, null); return true; }
+      if (k === "Escape") { finish(true); return true; }
+      if (k === "n") {
+        typing = true; $("ty").style.display = "block"; const i = $("tyi"); i.focus();
+        i.onkeydown = e => { e.stopPropagation(); if (e.key !== "Enter") return; e.preventDefault(); onKey = null; done(r, shown, i.value); };
+        return true;
+      }
+      return false;
+    };
+  };
+  const judge = async payload => {
+    status("<span class='mute'>listening to it…</span>");
+    let r;
+    try { r = await api("/api/probe/say", en ? {mode: "meaning", senses: q.senses, item: q.item, ...payload} : {show: q.text, kana: q.kana, item: q.item, ...payload}); }
+    catch (e) { r = {error: e.message}; }
+    if (r.error && !r.verdict) { status(`<span class="no">${esc(r.error)}</span> · <kbd>Space</kbd> try again · <kbd>S</kbd> skip`); onKey = keys; return; }
+    confirm(r);
+  };
+  const keys = k => {
+    if (k === "Escape") { if (recording) recStop(); finish(true); return true; }
+    if (k === "s" && !recording) { onKey = null; nextAfterSkip(); return true; }
+    if (k === " ") {
+      if (!recording) {
+        onKey = null;
+        recStart().then(() => { recording = true; status("<b class='no'>●</b> listening… <kbd>Space</kbd> when done"); onKey = keys; recTimer = setTimeout(() => keys(" "), 8000); })
+          .catch(e => { status(`<span class="no">no microphone: ${esc(e.message)}</span> · <kbd>S</kbd> skip`); onKey = keys; });
+        return true;
+      }
+      recording = false; onKey = null;
+      recStop().then(async blob => { if (!blob || blob.size < 1500) return judge({typed: ""}); judge({wav: await wav16k(blob)}); });
+      return true;
+    }
+    return false;
+  };
+  const nextAfterSkip = () => save({check: {heard: "", verdict: "skipped", shown: "", corrected: null, ms: Date.now() - tAsk}});
+  onKey = keys;
+}
+
+// ---- meaning recall (format tell-meaning): he hears the word, says (or types) what it means in English
+function tellAsk() {
+  let recording = false, typing = false, tAsk = 0, tSpeak = 0;
+  const status = t => { const e = $("st"); if (e) e.innerHTML = t; };
+  app.innerHTML = `${topBar()}<div class="big">🔊</div><div class="center">What does it mean? Say it in English.</div>
+    <div id="st" class="center" style="min-height:2rem;margin-top:1rem"></div>
+    <div id="ty" style="display:none;margin-top:.6rem"><input id="tyi" style="width:100%;font:inherit;padding:.5rem;border-radius:8px;border:1px solid var(--line);background:var(--hi);color:var(--fg)" placeholder="type the meaning, Enter"></div>
+    <div class="keys"><kbd>Space</kbd> speak, <kbd>Space</kbd> again when done · <kbd>D</kbd> don't know · <kbd>T</kbd> type it · <kbd>R</kbd> hear it again · <kbd>P</kbd> pause · <kbd>Esc</kbd> stop</div>`;
+  const judge = async payload => {
+    status("<span class='mute'>listening to it…</span>");
+    let r;
+    try { r = await api("/api/probe/say", {mode: "meaning", senses: q.senses, item: q.item, ...payload}); } catch (e) { r = {error: e.message}; }
+    if (r.error && !r.verdict) { status(`<span class="no">${esc(r.error)}</span> · <kbd>Space</kbd> try again · <kbd>T</kbd> type it`); onKey = keys; return; }
+    say.tries.push({verdict: r.verdict, en: r.en || "", typed: payload.typed !== undefined, ms: (tSpeak || Date.now()) - tAsk});
+    confirmHeard(() => save({tell: {try: say.tries[say.tries.length - 1]}, replays}));
+  };
+  const keys = k => {
+    if (typing) return false;
+    if (k === "Escape") { if (recording) recStop(); finish(true); return true; }
+    if (k === "r" && !recording) { replays++; play(q.play, P().rate || 1); return true; }
+    if (k === " ") {
+      if (!recording) {
+        onKey = null;
+        recStart().then(() => { recording = true; tSpeak = Date.now(); status("<b class='no'>●</b> listening… <kbd>Space</kbd> when done"); onKey = keys; recTimer = setTimeout(() => keys(" "), 10000); })
+          .catch(e => { status(`<span class="no">no microphone: ${esc(e.message)}</span> · <kbd>T</kbd> type it`); onKey = keys; });
+        return true;
+      }
+      recording = false; onKey = null;
+      recStop().then(async blob => { if (!blob || blob.size < 1500) return judge({typed: ""}); judge({wav: await wav16k(blob)}); });
+      return true;
+    }
+    if (k === "d" && !recording) { onKey = null; save({tell: {dk: true}, replays}); return true; }
+    if (k === "t" && !recording) {
+      typing = true; $("ty").style.display = "block"; const i = $("tyi"); i.focus();
+      i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); typing = false; onKey = null; tSpeak = Date.now(); judge({typed: i.value}); } if (e.key === "Escape") { typing = false; $("ty").style.display = "none"; } e.stopPropagation(); };
+      return true;
+    }
+    return false;
+  };
+  onKey = null;
+  play(q.play, P().rate || 1).then(() => { tAsk = Date.now(); tShown = tAsk; onKey = keys; });
+}
+
+const POSNAME = {noun: "a noun", verb: "a verb", adv: "an adverb", adj_i: "an adjective (-い)", adj_na: "an adjective (-な)", expr: "an expression"};
+const SAYMARK = [["cold", "said it at the first try"], ["hint", "said it after the hint"], ["other", "said a different right word"], ["close", "part of it, or close"], ["no", "didn't have it"]];
+function sayReveal(auto) {
+  const w = q.word; let sel = SAYMARK.findIndex(m => m[0] === auto);
+  const render = () => {
+    app.innerHTML = `${topBar()}<div class="mid" style="margin-top:1rem">${esc(q.cue)}</div>
+      <div class="big">${esc(w.show)}</div><div class="center mute">${esc(w.kana)}</div>
+      <div class="center small" style="margin:.6rem 0">${say.tries.map(t => `${t.stage ? "after the hint, " : "first try, "}${heardLine(t)}`).join("<br>") || "<span class='mute'>no try</span>"}</div>
+      <p class="center small mute">The listener's call is marked. If it heard you wrong, pick what really happened.</p>
+      <div>${SAYMARK.map((m, i) => `<button class="ch ${i === sel ? "right" : ""}" data-i="${i}"><b>${i + 1}</b>${esc(m[1])}</button>`).join("")}</div>
+      <div class="keys"><kbd>Enter</kbd> agree with the marked one · <kbd>1</kbd>–<kbd>5</kbd> pick · <kbd>R</kbd> hear it</div>`;
+    app.querySelectorAll(".ch").forEach(b => b.onclick = () => done(+b.dataset.i));
+  };
+  const done = i => { onKey = null; save({say: {tries: say.tries, auto, self: SAYMARK[i][0], hinted: say.hinted, dk: say.dk}}); };
+  render(); play(q.play, 1);
+  onKey = k => {
+    if (k === "Enter") { done(sel); return true; }
+    if (k === "r") { play(q.play, 1); return true; }
+    const n = +k; if (n >= 1 && n <= SAYMARK.length) { done(n - 1); return true; }
+    return false;
+  };
+}
+
+function choose(c) {
+  onKey = null;
+  const ms = Date.now() - tShown, dk = c === "dk", right = !dk && c === q.answer;
+  const res = {choice: dk ? null : c, dk, ms, replays, guessed: false, follow: null};
+  const canFollow = q.skill === "hear" && !right && q.word && P().follow_up !== false;
+  if (canFollow) {  // the same four meanings, reshuffled, now with the word written: is the gap the ear or the word?
+    const opts = q.choices.map(c => c.text).sort(() => Math.random() - 0.5);
+    const sent = q.kind === "sentence" || q.kind === "spot";
+    app.innerHTML = `${topBar()}${sent ? `<div class="mid">${esc(q.sentence.ja)}</div>` : `<div class="big">${esc(q.word.show)}</div><div class="center mute">${esc(q.word.kana)}</div>`}
+      <p class="center">Now written: ${q.kind === "spot" ? "which of these meanings is in it?" : sent ? "what does it say?" : "what does it mean?"}</p>
+      <div>${opts.map((o, i) => `<button class="ch" data-i="${i}"><b>${i + 1}</b>${esc(o)}</button>`).join("")}
+      <button class="ch" data-i="dk"><b>D</b><span class="mute">don't know</span></button></div>
+      <div class="keys">${opts.map((_, i) => `<kbd>${i + 1}</kbd>`).join(" ")} · <kbd>D</kbd> don't know · <kbd>P</kbd> pause</div>`;
+    fShown = Date.now();
+    const f = i => { res.follow = {text: i === "dk" ? null : opts[i], dk: i === "dk", ms: Date.now() - fShown}; fShown = 0; feedback(res, right); };
+    app.querySelectorAll(".ch").forEach(b => b.onclick = () => f(b.dataset.i === "dk" ? "dk" : +b.dataset.i));
+    onKey = k => { if (k === "d" || k === "0") { f("dk"); return true; } const n = +k; if (n >= 1 && n <= opts.length) { f(n - 1); return true; } return false; };
+    return;
+  }
+  feedback(res, right);
+}
+
+function feedback(res, right) {
+  if (P().reveal === false) { save(res); return; }  // a blind part: nothing shown until the end
+  const w = q.word, dk = res.dk;
+  const head = right ? `<div class="mark ok">✓</div>` : dk ? `<div class="mark mute">–</div>` : `<div class="mark no">✗</div>`;
+  let body = "";
+  if (q.kind === "pairs") body = `<p class="center">It was <b class="mid">${esc(q.play)}</b></p>`;
+  else if (q.kind === "sentence" || q.kind === "spot") body = `<div class="mid">${esc(q.sentence.ja)}</div><p class="center">${esc(q.sentence.en)}</p><p class="center small mute">the word it was chosen for: ${esc(w.show)} (${esc(w.kana)}) ${esc(w.gloss)}</p>`;
+  else body = `<div class="mid">${esc(w.show)} <span class="mute small">${esc(w.kana)}</span></div><p class="center">${esc(w.gloss)}</p>`;
+  const marks = q.choices.map((c, i) => `<div class="ch ${i === q.answer ? "right" : i === res.choice ? "wrong" : ""}" style="cursor:default"><b>${i + 1}</b>${esc(c.text)}</div>`).join("");
+  const render = () => {
+    app.innerHTML = `${topBar()}${head}${body}<div style="opacity:.75">${marks}</div>
+      <div class="center" style="margin-top:1rem">${right ? `<button class="plain" id="gb">${res.guessed ? "✓ " : ""}<kbd>G</kbd> that was a guess</button> ` : ""}<button class="main" id="nx">Next ›</button></div>
+      <div class="keys"><kbd>Enter</kbd> next${q.play ? " · <kbd>R</kbd> hear it" : ""}${right ? " · <kbd>G</kbd> that was a guess" : ""}</div>`;
+    if (right) $("gb").onclick = () => { res.guessed = !res.guessed; render(); };
+    $("nx").onclick = go;
+  };
+  const go = () => save(res);
+  render();
+  onKey = k => {
+    if (k === "Enter" || k === " ") { go(); return true; }
+    if (k === "g" && right) { res.guessed = !res.guessed; render(); return true; }
+    if (k === "r" && q.play) { play(q.play, P().rate || 1); return true; }
+    return false;
+  };
+}
+
+async function save(res) {
+  onKey = null;
+  try { await api("/api/probe/answer", {brief: B.id, part, q, ...res, voice}); }
+  catch (e) { app.innerHTML = `<p>Couldn't save that answer: ${esc(e.message)}</p><button class="plain" onclick="nextItem()">Skip it and go on</button>`; return; }
+  if (!res.check) items++;  // a known-answer check doesn't use up the part's items
+  nextItem();
+}
+
+async function finish(stopped) {
+  onKey = null; stopAudio(); running = false; pause(false);
+  const minutes = Math.round((Date.now() - tAll) / 600) / 100;
+  let r;
+  try { r = await api("/api/probe/end", {brief: B.id, stopped, minutes}); }
+  catch (e) { app.innerHTML = `<p>Couldn't close the probe: ${esc(e.message)}. Your answers are saved.</p>`; return; }
+  const fmtv = (v, u) => v === null || v === undefined ? "–" : u === "rank" ? `rank ${v[0]} (${v[1][0]}–${v[1][1]})` : u === "share" ? Math.round(v * 100) + "%"
+      : u === "delta" ? (v > 0 ? "+" : "") + Math.round(v * 100) + " pts" : u === "ms" ? (v / 1000).toFixed(1) + " s" : v;
+  const exTable = p => p.expect && p.expect.length ? `<details style="margin:.4rem 0 1rem"><summary class="small">What Claude expected before you started, and what happened</summary>
+      <table class="ex">${p.expect.map(x => `<tr><td>${esc(x.what)}</td><td>expected ${esc(fmtv(x.expected, x.unit))}</td><td>got ${esc(fmtv(x.got, x.unit))} <span class="mute">(${x.n})</span></td><td class="${x.verdict === "as expected" ? "ok" : x.verdict === "too few to say" ? "mute" : "no"}">${esc(x.verdict)}</td></tr>${x.why ? `<tr><td colspan="4" class="why">why: ${esc(x.why)}</td></tr>` : ""}`).join("")}</table></details>` : "";
+  const across = (r.compare || []).length ? `<details style="margin:.4rem 0 1rem"><summary class="small">Across the parts: what Claude expected, and what happened</summary><table class="ex">${r.compare.map(x => `<tr><td>${esc(x.what)}</td><td>expected ×${x.expected}</td><td>got ${x.got === null ? "–" : "×" + x.got}</td><td class="${x.verdict === "as expected" ? "ok" : x.verdict === "too few to say" ? "mute" : "no"}">${esc(x.verdict)}</td></tr>${x.why ? `<tr><td colspan="4" class="why">why: ${esc(x.why)}</td></tr>` : ""}`).join("")}</table></details>` : "";
+  const parts = r.parts.map(p => {
+    const name = esc(partName(B.parts[p.part]));
+    if (p.format === "pairs") return `<h3>${name}</h3><p>${p.n} pairs: ${Object.entries(p.by_feature).map(([f, v]) => `${esc(f)} ${v}`).join(" · ") || "none"}</p>${exTable(p)}`;
+    const pr = p.paired, wd = i => esc(i.replace(/^w:/, "").replace(/\[.*$/, ""));
+    const pairedHtml = pr && pr.n ? `<p>The same ${pr.n} words both ways: right both times <b>${pr.both}</b> · only ${esc(pr.first)} <b>${pr.first_only}</b> · only ${esc(pr.second)} <b>${pr.second_only}</b> · neither <b>${pr.neither}</b></p>
+      ${pr.first_only_items.length ? `<p class="small">Only ${esc(pr.first)}: ${pr.first_only_items.map(wd).join("、")}</p>` : ""}${pr.second_only_items.length ? `<p class="small">Only ${esc(pr.second)}: ${pr.second_only_items.map(wd).join("、")}</p>` : ""}` : "";
+    const sy = p.say && p.format === "tell-meaning" ? `<p>Meaning caught <b>${p.say.got}</b> of ${p.say.n} · didn't know <b>${p.say.dk}</b>${p.say.fixed ? ` · you corrected the listener on ${p.say.fixed}` : ""}</p>`
+      : p.say ? `<p>Said at once <b>${p.say.cold}</b> · after the hint <b>${p.say.hint}</b> · a different right word <b>${p.say.other}</b> · part of it <b>${p.say.close}</b> · not <b>${p.say.no}</b> <span class="mute small">(of ${p.say.n}; the listener's call stood on ${p.say.judge_agreed}${p.say.median_ms ? `; you started speaking after ${(p.say.median_ms / 1000).toFixed(1)} s (median)` : ""})</span></p>` : "";
+    const loans = p.loans ? `<p class="small mute">Loanwords (kept out of the curve): ${p.loans.right} of ${p.loans.n} right.</p>` : "";
+    const all = p.all && p.all.probes > p.n ? `<p class="small mute">With all your answers so far (${p.all.probes}): around rank ${p.all.edge} (${p.all.edge_range[0]}–${p.all.edge_range[1]}).</p>` : "";
+    return `<h3>${name}</h3><p>${p.n} answered. This time: about half the words around <b>rank ${p.edge}</b> (somewhere in ${p.edge_range[0]}–${p.edge_range[1]}).</p>${sy}${all}${pairedHtml}${loans}
+      <table>${p.bands.map(b => `<tr><td>band ${b.band}</td><td>${b.n} items</td><td style="width:12rem">${b.known === null ? "<span class='mute'>not probed</span>" : `${Math.round(b.known * 100)}%<div class="bar"><i style="width:${Math.round(b.known * 100)}%"></i></div>`}</td></tr>`).join("")}</table>${exTable(p)}`;
+  }).join("");
+  const L = r.ladder, wd2 = i => esc(String(i).replace(/^w:/, "").replace(/\[.*$/, ""));
+  const STEPNAME = {"meaning-recognition": "know the meaning when you hear it", "meaning-recall": "say the meaning from the sound",
+                    "form-recognition": "pick the word from the English", "form-recall": "say the word from the English"};
+  const ladder = L && L.n ? `<h3>The four steps, on the same ${L.n} words</h3>
+    <p class="small mute">Easiest to hardest. Each word stands at the hardest step you passed; the next step up is the one to train.</p>
+    <table>${L.steps.map((s, i) => `<tr><td>${i + 1}. ${esc(STEPNAME[s] || s)}</td><td style="width:12rem">${L.pass_rate[i] === null ? "–" : `${Math.round(L.pass_rate[i] * 100)}%<div class="bar"><i style="width:${Math.round(L.pass_rate[i] * 100)}%"></i></div>`}</td></tr>`).join("")}</table>
+    <p>Where the words stand: ${Object.entries(L.levels).map(([k, v]) => `${k === "0" ? "none of the steps" : "up to step " + k} <b>${v}</b>`).join(" · ")}</p>
+    ${L.steps.map((s, i) => (L.next[s] || []).length && i + 1 < L.steps.length + 1 ? `<p class="small">Next for these (step ${i + 1}, ${esc(STEPNAME[s] || s)}): ${L.next[s].map(wd2).join("、")}</p>` : "").join("")}
+    <p class="small mute">${L.consistent === null ? "" : `${Math.round(L.consistent * 100)}% of words passed every step below their highest`}${L.out_of_order.length ? `; out of order: ${L.out_of_order.map(wd2).join("、")}` : ""}${L.rivals.length ? ` · another word with the same meaning: ${L.rivals.map(x => `${esc(x.word)} → ${esc(x.said)}`).join("、")}` : ""}</p>
+    ${L.groups ? `<table><tr><td></td>${L.steps.map((s, i) => `<td class="small mute">${i + 1}</td>`).join("")}</tr>${Object.entries(L.groups).map(([g, x]) => `<tr><td>${esc(g)} <span class="mute small">(${x.n})</span></td>${x.pass_rate.map(v => `<td>${v === null ? "–" : Math.round(v * 100) + "%"}</td>`).join("")}</tr>`).join("")}</table>` : ""}
+    ${exTable({expect: L.expect})}` : "";
+  const C = r.checks;
+  const checks = C && C.n ? `<h3>Checks on the listener (${C.n})</h3>
+    <p>It heard you right: Japanese <b>${C.ja.listener_right}</b> of ${C.ja.n} · English <b>${C.en.listener_right}</b> of ${C.en.n}.
+      Planted mistakes caught <b>${C.planted.caught}</b> of ${C.planted.n}${C.real_slips.n ? ` · its real slips caught <b>${C.real_slips.caught}</b> of ${C.real_slips.n}` : ""}.</p>
+    <table class="ex">${C.rows.map(x => `<tr><td class="${x.mode === "ja" ? "j" : ""}">${esc(x.text)}</td><td>heard ${esc(x.heard || "nothing")}${x.p != null ? ` <span class="mute">(${Math.round(x.p * 100)}%)</span>` : ""}</td><td>${x.plant ? `shown <b>${esc(x.plant)}</b> (planted)` : ""}</td><td class="${x.caught === false ? "no" : x.caught ? "ok" : "mute"}">${x.verdict === "skipped" ? "skipped" : x.corrected !== null && x.corrected !== undefined ? "you said: " + esc(x.corrected) : "you said yes"}</td></tr>`).join("")}</table>` : "";
+  const rv = (r.review || []).filter(x => x.kind !== "pair");
+  const review = rv.length ? `<h3>To look through</h3><p class="small mute">Everything you missed, didn't know or called a guess. ▶ plays it.</p>
+    ${rv.map((x, i) => `<div class="rv"><button class="plain" data-rv="${i}">▶</button><span class="j">${esc(x.sentence ? x.sentence.ja : x.show)}</span><span class="mute">${esc(x.kana)}</span><span>${esc(x.sentence ? x.sentence.en : x.gloss)}</span><span class="small mute">${esc(x.where || (x.skill === "read" ? "read" : x.skill === "say" || x.skill === "write" ? "said from the English" : "by ear"))} · ${esc(x.how)}</span></div>`).join("")}` : "";
+  app.innerHTML = `<h2>Done${stopped ? " (stopped early)" : ""}</h2><p class="mute">${r.items} answers saved, ${minutes} min. Claude reads them before your next session.</p>${ladder}${parts}${across}${checks}${review}
+    <p class="small mute" style="margin-top:2rem">Anything Claude should know about this one? (optional)</p><textarea id="rm" rows="3"></textarea>
+    <div class="center" style="margin-top:.6rem"><button class="plain" id="sr">Send note</button> <span id="sm" class="small mute"></span></div>`;
+  app.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => play(rv[+b.dataset.rv].play));
+  $("sr").onclick = async () => {
+    const t = $("rm").value.trim(); if (!t) return;
+    await api("/api/probe/end", {brief: B.id, stopped, minutes, remark: t}).then(() => $("sm").textContent = "sent", e => $("sm").textContent = "couldn't send: " + e.message);
+  };
+}
+$("pzb").onclick = () => pause(false);
+init();
+</script>
+</body>
+</html>

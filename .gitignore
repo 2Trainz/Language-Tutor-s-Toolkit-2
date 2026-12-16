@@ -1,0 +1,13 @@
+# The learner's own data never goes in the program's repository: everything under data/ except the fixes to
+# shared resources (data/patches/) is the learner's record, built dictionaries, or caches.
+data/*
+!data/patches/
+__pycache__/
+*.pyc
+.venv*/
+*.log
+*.wav
+*.mp3
+*.ogg
+*.webm
+*.flac

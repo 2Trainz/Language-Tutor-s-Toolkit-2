@@ -1,0 +1,30 @@
+{
+  "id": "piles",
+  "version": 4,
+  "kind": "tokens",
+  "ask": "This word, for you:",
+  "when": "always",
+  "tokens": [
+    {
+      "key": "1",
+      "label": "it's mine",
+      "hint": "I know it, whether or not it came"
+    },
+    {
+      "key": "2",
+      "label": "I've met it",
+      "hint": "I recognize it; it isn't mine yet"
+    },
+    {
+      "key": "3",
+      "label": "new to me",
+      "hint": "I don't recognize it"
+    }
+  ],
+  "piles": {
+    "1": "out",
+    "2": "middle",
+    "3": "far"
+  },
+  "note": "#144 (2026-12-14): in a stacked net this is asked AFTER the answer shows (\"where does it sit for you?\"), when placing it is less a guess; while the clues come he says words or tells what the clues are doing (stirring / nothing yet). v3 asked his sense before the answer ('I know this word / it's in there / far'); his verdict: 'if I know the word, then I'm gonna say it. It doesn't do anything'. Piles as before: the return reads where he placed it against what came out. A learner's own lever: learners/<u>/<lang>/levers/feel.json (notes/plan_format.md)."
+}

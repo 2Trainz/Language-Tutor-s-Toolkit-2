@@ -1,0 +1,55 @@
+{
+ "source": "core_list",
+ "built": "2026-12-13T19:58:33",
+ "source_now": {
+  "file": "data/dict/core_list.json",
+  "sha1": "08f44fd1583c",
+  "size": 1298430,
+  "date": "2026-12-13T19:56:46"
+ },
+ "patches": [
+  {
+   "id": "core_list-r1",
+   "kind": "rule",
+   "category": "display form",
+   "touched": 328,
+   "when_written": 279,
+   "state": "applied",
+   "written_against": "9ccb74747d40"
+  },
+  {
+   "id": "core_list-r2",
+   "kind": "rule",
+   "category": "tokenizer split",
+   "touched": 70,
+   "when_written": 68,
+   "state": "applied",
+   "written_against": "9ccb74747d40"
+  },
+  {
+   "id": "core_list-i1",
+   "kind": "item",
+   "category": "tokenizer split",
+   "current": true,
+   "state": "applied",
+   "written_against": "9ccb74747d40"
+  },
+  {
+   "id": "core_list-i2",
+   "kind": "item",
+   "category": "wrong reading",
+   "current": true,
+   "state": "applied",
+   "written_against": "08f44fd1583c"
+  },
+  {
+   "id": "core_list-i3",
+   "kind": "item",
+   "category": "frequency artefact",
+   "current": true,
+   "state": "applied",
+   "written_against": "08f44fd1583c"
+  }
+ ],
+ "source_changed": true
+}

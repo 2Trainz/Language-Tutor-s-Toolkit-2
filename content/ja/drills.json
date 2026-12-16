@@ -1,0 +1,1383 @@
+{
+ "about": "Short spoken drills, one form or handful of words each: told plainly once, then asked by ear in new sentences. Written by Claude 2026-12-09 from a learner's first 'Where am I' sitting; not checked by a native speaker.",
+ "drills": [
+  {
+   "id": "tai",
+   "title": "want to: 〜たい",
+   "tell": "Take the masu off a verb and add tai. It means want to.",
+   "model": {
+    "ja": "コーヒーを飲みたいです。",
+    "en": "I want to drink coffee."
+   },
+   "items": [
+    {
+     "id": "tai-1",
+     "ja": "水を飲みたいです。",
+     "en": "I want to drink water.",
+     "points": [
+      {
+       "en": "want to"
+      },
+      {
+       "en": "drink water"
+      }
+     ]
+    },
+    {
+     "id": "tai-2",
+     "ja": "何を食べたいですか。",
+     "en": "What do you want to eat?",
+     "points": [
+      {
+       "en": "want to"
+      },
+      {
+       "en": "what, eat"
+      }
+     ]
+    },
+    {
+     "id": "tai-3",
+     "ja": "日本に行きたいです。",
+     "en": "I want to go to Japan.",
+     "points": [
+      {
+       "en": "want to"
+      },
+      {
+       "en": "go to Japan"
+      }
+     ]
+    },
+    {
+     "id": "tai-4",
+     "ja": "今日は行きたくないです。",
+     "en": "I don't want to go today.",
+     "points": [
+      {
+       "en": "don't want to"
+      },
+      {
+       "en": "go"
+      },
+      {
+       "en": "today"
+      }
+     ]
+    },
+    {
+     "id": "tai-5",
+     "ja": "トイレに行きたい。",
+     "en": "I want to go to the toilet.",
+     "points": [
+      {
+       "en": "want to"
+      },
+      {
+       "en": "go to the toilet"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "飲みます",
+     "en": "drink"
+    },
+    {
+     "ja": "飲みたい",
+     "en": "want to drink"
+    },
+    {
+     "ja": "飲みたくない",
+     "en": "don't want to drink"
+    },
+    {
+     "ja": "行きたい",
+     "en": "want to go"
+    },
+    {
+     "ja": "食べたい",
+     "en": "want to eat"
+    }
+   ]
+  },
+  {
+   "id": "takoto",
+   "title": "have done it before: 〜たことがある",
+   "tell": "A past verb, then koto ga arimasu. It means you have done it at least once.",
+   "model": {
+    "ja": "日本に行ったことがあります。",
+    "en": "I have been to Japan."
+   },
+   "items": [
+    {
+     "id": "takoto-1",
+     "ja": "これを食べたことがあります。",
+     "en": "I have eaten this before.",
+     "points": [
+      {
+       "en": "have done it before"
+      },
+      {
+       "en": "eaten this"
+      }
+     ]
+    },
+    {
+     "id": "takoto-2",
+     "ja": "この映画を見たことがありますか。",
+     "en": "Have you seen this movie before?",
+     "points": [
+      {
+       "en": "have you ever"
+      },
+      {
+       "en": "seen this movie"
+      }
+     ]
+    },
+    {
+     "id": "takoto-3",
+     "ja": "日本語を勉強したことがあります。",
+     "en": "I have studied Japanese before.",
+     "points": [
+      {
+       "en": "have done it before"
+      },
+      {
+       "en": "studied Japanese"
+      }
+     ]
+    },
+    {
+     "id": "takoto-4",
+     "ja": "日本に行ったことがありません。",
+     "en": "I have never been to Japan.",
+     "points": [
+      {
+       "en": "have never"
+      },
+      {
+       "en": "been to Japan"
+      }
+     ]
+    },
+    {
+     "id": "takoto-5",
+     "ja": "それ、聞いたことある？",
+     "en": "Have you heard that before?",
+     "points": [
+      {
+       "en": "have you ever"
+      },
+      {
+       "en": "heard that"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "行った",
+     "en": "went"
+    },
+    {
+     "ja": "行ったことがあります",
+     "en": "have been there before"
+    },
+    {
+     "ja": "行ったことがありません",
+     "en": "have never been there"
+    },
+    {
+     "ja": "見たことがある",
+     "en": "have seen it before"
+    }
+   ]
+  },
+  {
+   "id": "small",
+   "title": "four small words: もう, まだ, また, も",
+   "tell": "Four small words that sound close and mean different things.",
+   "model": {
+    "ja": "もう食べました。まだ食べていません。",
+    "en": "I have already eaten. I have not eaten yet."
+   },
+   "items": [
+    {
+     "id": "small-1",
+     "ja": "もう食べましたか。",
+     "en": "Have you already eaten?",
+     "points": [
+      {
+       "en": "already"
+      },
+      {
+       "en": "eaten, as a question"
+      }
+     ]
+    },
+    {
+     "id": "small-2",
+     "ja": "まだ食べていません。",
+     "en": "I haven't eaten yet.",
+     "points": [
+      {
+       "en": "not yet"
+      },
+      {
+       "en": "have not eaten"
+      }
+     ]
+    },
+    {
+     "id": "small-3",
+     "ja": "また明日。",
+     "en": "See you again tomorrow.",
+     "points": [
+      {
+       "en": "again"
+      },
+      {
+       "en": "tomorrow"
+      }
+     ]
+    },
+    {
+     "id": "small-4",
+     "ja": "私も食べたいです。",
+     "en": "I want to eat too.",
+     "points": [
+      {
+       "en": "also / too"
+      },
+      {
+       "en": "want to eat"
+      }
+     ]
+    },
+    {
+     "id": "small-5",
+     "ja": "彼はもう来ました。",
+     "en": "He has already come.",
+     "points": [
+      {
+       "en": "already"
+      },
+      {
+       "en": "he came"
+      }
+     ]
+    },
+    {
+     "id": "small-6",
+     "ja": "また来てください。",
+     "en": "Please come again.",
+     "points": [
+      {
+       "en": "again"
+      },
+      {
+       "en": "please come"
+      }
+     ]
+    },
+    {
+     "id": "small-7",
+     "ja": "まだ分かりません。",
+     "en": "I still don't understand.",
+     "points": [
+      {
+       "en": "still / not yet"
+      },
+      {
+       "en": "don't understand"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "もう",
+     "en": "already"
+    },
+    {
+     "ja": "まだ",
+     "en": "not yet, or still"
+    },
+    {
+     "ja": "また",
+     "en": "again"
+    },
+    {
+     "ja": "私も",
+     "en": "me too"
+    }
+   ]
+  },
+  {
+   "id": "masenka",
+   "title": "inviting: 〜ませんか and 〜ましょう",
+   "tell": "Masen ka sounds like a no. It is an invitation.",
+   "model": {
+    "ja": "一緒に昼ごはんを食べませんか。",
+    "en": "Shall we eat lunch together?"
+   },
+   "items": [
+    {
+     "id": "masenka-1",
+     "ja": "一緒に行きませんか。",
+     "en": "Shall we go together?",
+     "points": [
+      {
+       "en": "an invitation (shall we / won't you)"
+      },
+      {
+       "en": "go together"
+      }
+     ]
+    },
+    {
+     "id": "masenka-2",
+     "ja": "コーヒーを飲みませんか。",
+     "en": "Would you like to have a coffee?",
+     "points": [
+      {
+       "en": "an invitation (would you like / shall we)"
+      },
+      {
+       "en": "drink coffee"
+      }
+     ]
+    },
+    {
+     "id": "masenka-3",
+     "ja": "映画を見ませんか。",
+     "en": "Shall we watch a movie?",
+     "points": [
+      {
+       "en": "an invitation (shall we / won't you)"
+      },
+      {
+       "en": "watch a movie"
+      }
+     ]
+    },
+    {
+     "id": "masenka-4",
+     "ja": "一緒に食べましょう。",
+     "en": "Let's eat together.",
+     "points": [
+      {
+       "en": "let's"
+      },
+      {
+       "en": "eat together"
+      }
+     ]
+    },
+    {
+     "id": "masenka-5",
+     "ja": "明日、一緒に勉強しませんか。",
+     "en": "Shall we study together tomorrow?",
+     "points": [
+      {
+       "en": "an invitation (shall we / won't you)"
+      },
+      {
+       "en": "study together"
+      },
+      {
+       "en": "tomorrow"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "行きます",
+     "en": "go"
+    },
+    {
+     "ja": "行きませんか",
+     "en": "won't you go? shall we go?"
+    },
+    {
+     "ja": "行きましょう",
+     "en": "let's go"
+    },
+    {
+     "ja": "一緒に",
+     "en": "together"
+    }
+   ]
+  },
+  {
+   "id": "kara",
+   "title": "because: 〜から",
+   "tell": "The reason comes first, then kara, then what follows from it.",
+   "model": {
+    "ja": "暑いから、水を飲みます。",
+    "en": "It's hot, so I'll drink water."
+   },
+   "items": [
+    {
+     "id": "kara-1",
+     "ja": "忙しいから、行きません。",
+     "en": "I'm busy, so I won't go.",
+     "points": [
+      {
+       "en": "so / because"
+      },
+      {
+       "en": "busy"
+      },
+      {
+       "en": "won't go"
+      }
+     ]
+    },
+    {
+     "id": "kara-2",
+     "ja": "分からないから、教えてください。",
+     "en": "I don't understand, so please tell me.",
+     "points": [
+      {
+       "en": "so / because"
+      },
+      {
+       "en": "don't understand"
+      },
+      {
+       "en": "please tell me"
+      }
+     ]
+    },
+    {
+     "id": "kara-3",
+     "ja": "明日は休みだから、映画を見ます。",
+     "en": "Tomorrow is a day off, so I'll watch a movie.",
+     "points": [
+      {
+       "en": "so / because"
+      },
+      {
+       "en": "tomorrow is a day off"
+      },
+      {
+       "en": "watch a movie"
+      }
+     ]
+    },
+    {
+     "id": "kara-4",
+     "ja": "好きだから、毎日食べます。",
+     "en": "I like it, so I eat it every day.",
+     "points": [
+      {
+       "en": "so / because"
+      },
+      {
+       "en": "like it"
+      },
+      {
+       "en": "eat it every day"
+      }
+     ]
+    },
+    {
+     "id": "kara-5",
+     "ja": "どうして行きませんか。忙しいからです。",
+     "en": "Why aren't you going? Because I'm busy.",
+     "points": [
+      {
+       "en": "why aren't you going"
+      },
+      {
+       "en": "because I'm busy"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "暑い",
+     "en": "hot"
+    },
+    {
+     "ja": "暑いから",
+     "en": "because it's hot"
+    },
+    {
+     "ja": "忙しいから",
+     "en": "because I'm busy"
+    },
+    {
+     "ja": "休みだから",
+     "en": "because it's a day off"
+    }
+   ]
+  },
+  {
+   "id": "cant",
+   "title": "can and can't: 行ける, 食べられない",
+   "tell": "A verb has a can shape. With nai or masen it is can't.",
+   "model": {
+    "ja": "明日は行けない。",
+    "en": "I can't go tomorrow."
+   },
+   "items": [
+    {
+     "id": "cant-1",
+     "ja": "今日は行けません。",
+     "en": "I can't go today.",
+     "points": [
+      {
+       "en": "can't go"
+      },
+      {
+       "en": "today"
+      }
+     ]
+    },
+    {
+     "id": "cant-2",
+     "ja": "これは食べられない。",
+     "en": "I can't eat this.",
+     "points": [
+      {
+       "en": "can't eat"
+      },
+      {
+       "en": "this"
+      }
+     ]
+    },
+    {
+     "id": "cant-3",
+     "ja": "昨日は寝られなかった。",
+     "en": "I couldn't sleep yesterday.",
+     "points": [
+      {
+       "en": "couldn't sleep"
+      },
+      {
+       "en": "yesterday"
+      }
+     ]
+    },
+    {
+     "id": "cant-4",
+     "ja": "漢字が読めません。",
+     "en": "I can't read kanji.",
+     "points": [
+      {
+       "en": "can't read"
+      },
+      {
+       "en": "kanji"
+      }
+     ]
+    },
+    {
+     "id": "cant-5",
+     "ja": "日本語が少し話せます。",
+     "en": "I can speak a little Japanese.",
+     "points": [
+      {
+       "en": "can speak"
+      },
+      {
+       "en": "a little Japanese"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "行きます",
+     "en": "go"
+    },
+    {
+     "ja": "行けます",
+     "en": "can go"
+    },
+    {
+     "ja": "行けません",
+     "en": "can't go"
+    },
+    {
+     "ja": "食べられます",
+     "en": "can eat"
+    },
+    {
+     "ja": "食べられない",
+     "en": "can't eat"
+    },
+    {
+     "ja": "寝られなかった",
+     "en": "couldn't sleep"
+    },
+    {
+     "ja": "読めません",
+     "en": "can't read"
+    },
+    {
+     "ja": "話せます",
+     "en": "can speak"
+    }
+   ]
+  },
+  {
+   "id": "days",
+   "title": "yesterday, today, tomorrow, and とても",
+   "tell": "Three days, the word for very, and two past shapes.",
+   "model": {
+    "ja": "昨日はとても忙しかったです。",
+    "en": "I was very busy yesterday."
+   },
+   "items": [
+    {
+     "id": "days-1",
+     "ja": "昨日は暑かったです。",
+     "en": "It was hot yesterday.",
+     "points": [
+      {
+       "en": "yesterday"
+      },
+      {
+       "en": "was hot (past)"
+      }
+     ]
+    },
+    {
+     "id": "days-2",
+     "ja": "明日は忙しいです。",
+     "en": "I'm busy tomorrow.",
+     "points": [
+      {
+       "en": "tomorrow"
+      },
+      {
+       "en": "busy"
+      }
+     ]
+    },
+    {
+     "id": "days-3",
+     "ja": "今日はとても暑いですね。",
+     "en": "It's very hot today, isn't it.",
+     "points": [
+      {
+       "en": "today"
+      },
+      {
+       "en": "very"
+      },
+      {
+       "en": "hot"
+      }
+     ]
+    },
+    {
+     "id": "days-4",
+     "ja": "明日も休みです。",
+     "en": "Tomorrow is a day off too.",
+     "points": [
+      {
+       "en": "tomorrow"
+      },
+      {
+       "en": "also / too"
+      },
+      {
+       "en": "day off"
+      }
+     ]
+    },
+    {
+     "id": "days-5",
+     "ja": "昨日、何を食べましたか。",
+     "en": "What did you eat yesterday?",
+     "points": [
+      {
+       "en": "yesterday"
+      },
+      {
+       "en": "what did you eat"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "昨日",
+     "en": "yesterday",
+     "say": "きのう"
+    },
+    {
+     "ja": "今日",
+     "en": "today",
+     "say": "きょう"
+    },
+    {
+     "ja": "明日",
+     "en": "tomorrow",
+     "say": "あした"
+    },
+    {
+     "ja": "とても",
+     "en": "very"
+    },
+    {
+     "ja": "忙しかった",
+     "en": "was busy"
+    },
+    {
+     "ja": "暑かった",
+     "en": "was hot"
+    }
+   ]
+  },
+  {
+   "id": "words",
+   "title": "six everyday words",
+   "tell": "Seven everyday words.",
+   "model": {
+    "ja": "雨が降っているから、傘を持って行きます。",
+    "en": "It's raining, so I'll take an umbrella."
+   },
+   "items": [
+    {
+     "id": "words-1",
+     "ja": "週末は休みです。",
+     "en": "I'm off on the weekend.",
+     "points": [
+      {
+       "en": "weekend"
+      },
+      {
+       "en": "day off"
+      }
+     ]
+    },
+    {
+     "id": "words-2",
+     "ja": "雨が降っています。",
+     "en": "It's raining.",
+     "points": [
+      {
+       "en": "rain"
+      },
+      {
+       "en": "is falling now"
+      }
+     ]
+    },
+    {
+     "id": "words-3",
+     "ja": "傘を持って行きます。",
+     "en": "I'll take an umbrella.",
+     "points": [
+      {
+       "en": "umbrella"
+      },
+      {
+       "en": "take along"
+      }
+     ]
+    },
+    {
+     "id": "words-4",
+     "ja": "今日はとても疲れました。",
+     "en": "I'm very tired today.",
+     "points": [
+      {
+       "en": "tired"
+      },
+      {
+       "en": "very"
+      },
+      {
+       "en": "today"
+      }
+     ]
+    },
+    {
+     "id": "words-5",
+     "ja": "昼ごはんを食べましたか。",
+     "en": "Did you eat lunch?",
+     "points": [
+      {
+       "en": "lunch"
+      },
+      {
+       "en": "did you eat"
+      }
+     ]
+    },
+    {
+     "id": "words-6",
+     "ja": "晩ごはんは何ですか。",
+     "en": "What's for dinner?",
+     "points": [
+      {
+       "en": "dinner"
+      },
+      {
+       "en": "what"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "週末",
+     "en": "the weekend"
+    },
+    {
+     "ja": "傘",
+     "en": "an umbrella",
+     "say": "かさ"
+    },
+    {
+     "ja": "雨が降る",
+     "en": "it rains"
+    },
+    {
+     "ja": "持って行く",
+     "en": "to take along"
+    },
+    {
+     "ja": "疲れた",
+     "en": "tired"
+    },
+    {
+     "ja": "昼ごはん",
+     "en": "lunch"
+    },
+    {
+     "ja": "晩ごはん",
+     "en": "dinner"
+    }
+   ]
+  },
+  {
+   "id": "kakuge",
+   "title": "fighting games: 格ゲー",
+   "tell": "Seven words from fighting games.",
+   "model": {
+    "ja": "格ゲーで対戦しませんか。",
+    "en": "Shall we play a match in a fighting game?"
+   },
+   "items": [
+    {
+     "id": "kakuge-1",
+     "ja": "もう一回対戦しませんか。",
+     "en": "Shall we play one more match?",
+     "points": [
+      {
+       "en": "an invitation (shall we / won't you)"
+      },
+      {
+       "en": "one more match"
+      }
+     ]
+    },
+    {
+     "id": "kakuge-2",
+     "ja": "今日は三回負けました。",
+     "en": "I lost three times today.",
+     "points": [
+      {
+       "en": "lost"
+      },
+      {
+       "en": "three times"
+      },
+      {
+       "en": "today"
+      }
+     ]
+    },
+    {
+     "id": "kakuge-3",
+     "ja": "この技は強いです。",
+     "en": "This move is strong.",
+     "points": [
+      {
+       "en": "this move"
+      },
+      {
+       "en": "strong"
+      }
+     ]
+    },
+    {
+     "id": "kakuge-4",
+     "ja": "毎日コンボを練習しています。",
+     "en": "I practice combos every day.",
+     "points": [
+      {
+       "en": "practice combos"
+      },
+      {
+       "en": "every day"
+      }
+     ]
+    },
+    {
+     "id": "kakuge-5",
+     "ja": "昨日は勝てなかった。",
+     "en": "I couldn't win yesterday.",
+     "points": [
+      {
+       "en": "couldn't win"
+      },
+      {
+       "en": "yesterday"
+      }
+     ]
+    },
+    {
+     "id": "kakuge-6",
+     "ja": "あのキャラを使ったことがありますか。",
+     "en": "Have you used that character before?",
+     "points": [
+      {
+       "en": "have you ever"
+      },
+      {
+       "en": "used that character"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "格ゲー",
+     "en": "a fighting game",
+     "say": "かくげー"
+    },
+    {
+     "ja": "対戦",
+     "en": "a match against someone"
+    },
+    {
+     "ja": "勝つ",
+     "en": "to win"
+    },
+    {
+     "ja": "負ける",
+     "en": "to lose"
+    },
+    {
+     "ja": "技",
+     "en": "a move",
+     "say": "わざ"
+    },
+    {
+     "ja": "練習",
+     "en": "practice"
+    },
+    {
+     "ja": "強い",
+     "en": "strong"
+    }
+   ]
+  },
+  {
+   "id": "rakugo",
+   "title": "rakugo: 落語",
+   "tell": "Six words from rakugo.",
+   "model": {
+    "ja": "寄席で落語を聞きました。",
+    "en": "I listened to rakugo at the yose."
+   },
+   "items": [
+    {
+     "id": "rakugo-1",
+     "ja": "落語を聞きたいです。",
+     "en": "I want to listen to rakugo.",
+     "points": [
+      {
+       "en": "want to"
+      },
+      {
+       "en": "listen to rakugo"
+      }
+     ]
+    },
+    {
+     "id": "rakugo-2",
+     "ja": "寄席に行ったことがありますか。",
+     "en": "Have you been to a yose, a rakugo theater?",
+     "points": [
+      {
+       "en": "have you ever"
+      },
+      {
+       "en": "been to a yose"
+      }
+     ]
+    },
+    {
+     "id": "rakugo-3",
+     "ja": "この話はとても面白いです。",
+     "en": "This story is very funny.",
+     "points": [
+      {
+       "en": "this story"
+      },
+      {
+       "en": "very"
+      },
+      {
+       "en": "funny / interesting"
+      }
+     ]
+    },
+    {
+     "id": "rakugo-4",
+     "ja": "みんな笑いました。",
+     "en": "Everyone laughed.",
+     "points": [
+      {
+       "en": "everyone"
+      },
+      {
+       "en": "laughed"
+      }
+     ]
+    },
+    {
+     "id": "rakugo-5",
+     "ja": "あの落語家が好きです。",
+     "en": "I like that rakugo teller.",
+     "points": [
+      {
+       "en": "like"
+      },
+      {
+       "en": "that rakugo teller"
+      }
+     ]
+    },
+    {
+     "id": "rakugo-6",
+     "ja": "一緒に落語を聞きに行きませんか。",
+     "en": "Shall we go and listen to rakugo together?",
+     "points": [
+      {
+       "en": "an invitation (shall we / won't you)"
+      },
+      {
+       "en": "go to listen to rakugo"
+      },
+      {
+       "en": "together"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "落語",
+     "en": "rakugo"
+    },
+    {
+     "ja": "寄席",
+     "en": "the theater where rakugo is told",
+     "say": "よせ"
+    },
+    {
+     "ja": "落語家",
+     "en": "a rakugo teller"
+    },
+    {
+     "ja": "話",
+     "en": "a story",
+     "say": "はなし"
+    },
+    {
+     "ja": "笑う",
+     "en": "to laugh"
+    },
+    {
+     "ja": "面白い",
+     "en": "funny, or interesting"
+    }
+   ]
+  },
+  {
+   "id": "noh",
+   "title": "noh: 能",
+   "tell": "Eight words from noh.",
+   "model": {
+    "ja": "能の舞台はとても静かです。",
+    "en": "The noh stage is very quiet."
+   },
+   "items": [
+    {
+     "id": "noh-1",
+     "ja": "能を見たことがあります。",
+     "en": "I have seen noh before.",
+     "points": [
+      {
+       "en": "have done it before"
+      },
+      {
+       "en": "seen noh"
+      }
+     ]
+    },
+    {
+     "id": "noh-2",
+     "ja": "能面は少し怖いです。",
+     "en": "Noh masks are a little scary.",
+     "points": [
+      {
+       "en": "noh mask"
+      },
+      {
+       "en": "a little"
+      },
+      {
+       "en": "scary"
+      }
+     ]
+    },
+    {
+     "id": "noh-3",
+     "ja": "幽霊がゆっくり舞います。",
+     "en": "The ghost dances slowly.",
+     "points": [
+      {
+       "en": "ghost"
+      },
+      {
+       "en": "dances"
+      },
+      {
+       "en": "slowly"
+      }
+     ]
+    },
+    {
+     "id": "noh-4",
+     "ja": "あの役者はとても上手です。",
+     "en": "That actor is very good.",
+     "points": [
+      {
+       "en": "that actor"
+      },
+      {
+       "en": "very good / skilled"
+      }
+     ]
+    },
+    {
+     "id": "noh-5",
+     "ja": "明日、能を見に行きます。",
+     "en": "I'm going to see noh tomorrow.",
+     "points": [
+      {
+       "en": "going to see noh"
+      },
+      {
+       "en": "tomorrow"
+      }
+     ]
+    },
+    {
+     "id": "noh-6",
+     "ja": "舞台は静かでした。",
+     "en": "The stage was quiet.",
+     "points": [
+      {
+       "en": "stage"
+      },
+      {
+       "en": "was quiet (past)"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "能",
+     "en": "noh",
+     "say": "のう"
+    },
+    {
+     "ja": "舞台",
+     "en": "the stage"
+    },
+    {
+     "ja": "能面",
+     "en": "a noh mask"
+    },
+    {
+     "ja": "舞う",
+     "en": "to dance"
+    },
+    {
+     "ja": "幽霊",
+     "en": "a ghost"
+    },
+    {
+     "ja": "役者",
+     "en": "an actor"
+    },
+    {
+     "ja": "静か",
+     "en": "quiet"
+    },
+    {
+     "ja": "怖い",
+     "en": "scary"
+    }
+   ]
+  },
+  {
+   "id": "rekishi",
+   "title": "history: 歴史",
+   "tell": "Eight words from history.",
+   "model": {
+    "ja": "日本の歴史が好きです。",
+    "en": "I like Japanese history."
+   },
+   "items": [
+    {
+     "id": "rekishi-1",
+     "ja": "歴史を勉強しています。",
+     "en": "I'm studying history.",
+     "points": [
+      {
+       "en": "history"
+      },
+      {
+       "en": "am studying"
+      }
+     ]
+    },
+    {
+     "id": "rekishi-2",
+     "ja": "この城はとても古いです。",
+     "en": "This castle is very old.",
+     "points": [
+      {
+       "en": "this castle"
+      },
+      {
+       "en": "very"
+      },
+      {
+       "en": "old"
+      }
+     ]
+    },
+    {
+     "id": "rekishi-3",
+     "ja": "昔、ここに侍がいました。",
+     "en": "Long ago, there were samurai here.",
+     "points": [
+      {
+       "en": "long ago"
+      },
+      {
+       "en": "samurai"
+      },
+      {
+       "en": "were here"
+      }
+     ]
+    },
+    {
+     "id": "rekishi-4",
+     "ja": "江戸時代の話が好きです。",
+     "en": "I like stories from the Edo period.",
+     "points": [
+      {
+       "en": "like"
+      },
+      {
+       "en": "stories"
+      },
+      {
+       "en": "Edo period"
+      }
+     ]
+    },
+    {
+     "id": "rekishi-5",
+     "ja": "古い寺を見たいです。",
+     "en": "I want to see old temples.",
+     "points": [
+      {
+       "en": "want to"
+      },
+      {
+       "en": "see"
+      },
+      {
+       "en": "old temple"
+      }
+     ]
+    },
+    {
+     "id": "rekishi-6",
+     "ja": "その城に行ったことがありません。",
+     "en": "I have never been to that castle.",
+     "points": [
+      {
+       "en": "have never"
+      },
+      {
+       "en": "been to that castle"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ja": "歴史",
+     "en": "history"
+    },
+    {
+     "ja": "時代",
+     "en": "an era"
+    },
+    {
+     "ja": "江戸時代",
+     "en": "the Edo period"
+    },
+    {
+     "ja": "侍",
+     "en": "samurai",
+     "say": "さむらい"
+    },
+    {
+     "ja": "城",
+     "en": "a castle",
+     "say": "しろ"
+    },
+    {
+     "ja": "寺",
+     "en": "a temple",
+     "say": "てら"
+    },
+    {
+     "ja": "昔",
+     "en": "long ago",
+     "say": "むかし"
+    },
+    {
+     "ja": "古い",
+     "en": "old"
+    }
+   ]
+  }
+ ]
+}

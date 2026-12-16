@@ -1,0 +1,299 @@
+{
+ "_note": "Talk prompts (#92). Written by Claude 2026-12-11, not checked by a native speaker. Edit freely: the server re-reads this file when it changes. help = words you might reach for, hidden until asked for. Since #94 the day's Talk makes its own question each time (aimed at words you just met, about what you just read); these fixed ones are only for picking by hand.",
+ "prompts": [
+  {
+   "id": "kyou",
+   "ja": "今日は何をしましたか。",
+   "en": "What did you do today?",
+   "help": [
+    [
+     "起きる",
+     "to wake up"
+    ],
+    [
+     "仕事",
+     "work"
+    ],
+    [
+     "ゲームをする",
+     "to play games"
+    ],
+    [
+     "それから",
+     "after that"
+    ]
+   ]
+  },
+  {
+   "id": "ashita",
+   "ja": "明日は何をしますか。",
+   "en": "What will you do tomorrow?",
+   "help": [
+    [
+     "たぶん",
+     "probably"
+    ],
+    [
+     "〜つもりです",
+     "I plan to"
+    ],
+    [
+     "友達と",
+     "with a friend"
+    ]
+   ]
+  },
+  {
+   "id": "shuumatsu",
+   "ja": "週末は何をしたいですか。",
+   "en": "What do you want to do this weekend?",
+   "help": [
+    [
+     "〜たいです",
+     "want to"
+    ],
+    [
+     "ゆっくり",
+     "slowly, at ease"
+    ],
+    [
+     "大会",
+     "a tournament"
+    ]
+   ]
+  },
+  {
+   "id": "asa",
+   "ja": "今朝、何を食べましたか。おいしかったですか。",
+   "en": "What did you eat this morning? Was it good?",
+   "help": [
+    [
+     "朝ご飯",
+     "breakfast"
+    ],
+    [
+     "〜だけ",
+     "only"
+    ],
+    [
+     "何も〜ない",
+     "nothing"
+    ]
+   ]
+  },
+  {
+   "id": "kakuge",
+   "ja": "どんな格ゲーが好きですか。どうしてですか。",
+   "en": "What kind of fighting games do you like? Why?",
+   "help": [
+    [
+     "キャラ",
+     "character"
+    ],
+    [
+     "速い",
+     "fast"
+    ],
+    [
+     "〜から",
+     "because"
+    ],
+    [
+     "面白い",
+     "fun, interesting"
+    ]
+   ]
+  },
+  {
+   "id": "taisen",
+   "ja": "最近、だれと対戦しましたか。勝ちましたか、負けましたか。",
+   "en": "Who have you played against lately? Did you win or lose?",
+   "help": [
+    [
+     "勝つ",
+     "to win"
+    ],
+    [
+     "負ける",
+     "to lose"
+    ],
+    [
+     "〜に勝つ",
+     "to beat someone"
+    ],
+    [
+     "強い",
+     "strong"
+    ]
+   ]
+  },
+  {
+   "id": "ima_game",
+   "ja": "今、何のゲームをしていますか。",
+   "en": "What game are you playing these days?",
+   "help": [
+    [
+     "〜ています",
+     "be doing"
+    ],
+    [
+     "毎日",
+     "every day"
+    ],
+    [
+     "新しい",
+     "new"
+    ]
+   ]
+  },
+  {
+   "id": "rakugo",
+   "ja": "好きな落語の話について話してください。",
+   "en": "Tell me about a rakugo story you like.",
+   "help": [
+    [
+     "話",
+     "story"
+    ],
+    [
+     "男",
+     "man"
+    ],
+    [
+     "〜という話",
+     "a story called"
+    ],
+    [
+     "最後に",
+     "at the end"
+    ]
+   ]
+  },
+  {
+   "id": "noh",
+   "ja": "能を見たことがありますか。どうでしたか。",
+   "en": "Have you ever seen Noh? How was it?",
+   "help": [
+    [
+     "〜たことがあります",
+     "have done"
+    ],
+    [
+     "お面",
+     "mask"
+    ],
+    [
+     "ゆっくり",
+     "slow"
+    ],
+    [
+     "きれい",
+     "beautiful"
+    ]
+   ]
+  },
+  {
+   "id": "rekishi",
+   "ja": "日本の歴史で、どの時代が好きですか。",
+   "en": "Which period of Japanese history do you like?",
+   "help": [
+    [
+     "時代",
+     "period, era"
+    ],
+    [
+     "戦国時代",
+     "the Warring States period"
+    ],
+    [
+     "江戸時代",
+     "the Edo period"
+    ],
+    [
+     "侍",
+     "samurai"
+    ]
+   ]
+  },
+  {
+   "id": "nihongo",
+   "ja": "どうして日本語を勉強していますか。",
+   "en": "Why are you studying Japanese?",
+   "help": [
+    [
+     "〜たいから",
+     "because I want to"
+    ],
+    [
+     "話せる",
+     "can speak"
+    ],
+    [
+     "わかる",
+     "to understand"
+    ]
+   ]
+  },
+  {
+   "id": "tomodachi",
+   "ja": "友達について話してください。",
+   "en": "Tell me about a friend.",
+   "help": [
+    [
+     "名前",
+     "name"
+    ],
+    [
+     "一緒に",
+     "together"
+    ],
+    [
+     "優しい",
+     "kind"
+    ]
+   ]
+  },
+  {
+   "id": "yume",
+   "ja": "夢十夜の第一夜は、どんな話ですか。",
+   "en": "What happens in the first night of Ten Nights of Dreams?",
+   "help": [
+    [
+     "女",
+     "woman"
+    ],
+    [
+     "死ぬ",
+     "to die"
+    ],
+    [
+     "待つ",
+     "to wait"
+    ],
+    [
+     "百年",
+     "a hundred years"
+    ]
+   ]
+  },
+  {
+   "id": "tabemono",
+   "ja": "好きな食べ物は何ですか。よく作りますか。",
+   "en": "What food do you like? Do you often make it?",
+   "help": [
+    [
+     "作る",
+     "to make"
+    ],
+    [
+     "よく",
+     "often"
+    ],
+    [
+     "あまり〜ない",
+     "not much"
+    ]
+   ]
+  }
+ ]
+}

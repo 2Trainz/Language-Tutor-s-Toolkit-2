@@ -1,0 +1,173 @@
+{
+ "source": "jmdict",
+ "built": "2026-12-13T19:58:33",
+ "source_now": {
+  "file": "data/dict/jmdict.sqlite",
+  "sha1": "d8f736496be5",
+  "size": 80887808,
+  "date": "2026-12-07T16:14:11"
+ },
+ "patches": [
+  {
+   "id": "jmdict-i1",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "terrible; dreadful",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-i2",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "circumference; girth",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c1",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "to live",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c2",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "emergency",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c3",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "to let (one) have",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c4",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "language; dialect",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c5",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "first of all; right away",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c6",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "foot; paw; arm (of an octopus, squid, etc.)",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c7",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "always; without exception; necessarily; positively; invariably",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c8",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "to lose; to let fall; to shed (light); to cast (one's gaze); to pour in (liquid)",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c9",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "to add to; to augment",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c10",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "to grow long (e.g. hair, nails)",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c11",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "beautiful; fair",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c12",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "life; living",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c13",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "indication; showing; manifestation; demonstration",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c14",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "back",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c15",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "horizontal (as opposed to vertical)",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c16",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "safe; secure; sound; problem-free; without fear; all right",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c17",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "exterior",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  },
+  {
+   "id": "jmdict-c18",
+   "kind": "item",
+   "category": "bad gloss",
+   "current": "to enjoy oneself",
+   "state": "applied",
+   "written_against": "d8f736496be5"
+  }
+ ],
+ "source_changed": false
+}

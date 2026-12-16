@@ -1,0 +1,60 @@
+{
+ "_note": "Defaults for a new learner (#97): neutral on purpose. A learner's own data/learners/<user>/<lang>/profile.json overrides any field.",
+ "goal": "balanced",
+ "day_start_h": 4,
+ "day_weights": {
+  "warm": 2,
+  "ear_new": 3.5,
+  "ear_known": 1.5,
+  "lesson": 4,
+  "talk": 4,
+  "review": 3.5,
+  "more_talk": 2.5,
+  "more_ear": 2,
+  "more_lesson": 3,
+  "more_review": 2.5
+ },
+ "hobby_drills": [],
+ "interests": [
+  {
+   "ja": "食べ物",
+   "en": "food"
+  },
+  {
+   "ja": "日本旅行",
+   "en": "a trip to Japan"
+  },
+  {
+   "ja": "子供のころ",
+   "en": "childhood"
+  },
+  {
+   "ja": "音楽",
+   "en": "music"
+  },
+  {
+   "ja": "今日のこと",
+   "en": "today"
+  },
+  {
+   "ja": "友達",
+   "en": "friends"
+  },
+  {
+   "ja": "日本語の勉強",
+   "en": "studying Japanese"
+  },
+  {
+   "ja": "週末",
+   "en": "the weekend"
+  },
+  {
+   "ja": "好きなこと",
+   "en": "things you like"
+  },
+  {
+   "ja": "家族",
+   "en": "family"
+  }
+ ]
+}

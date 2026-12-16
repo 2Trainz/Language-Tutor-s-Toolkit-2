@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Follow along · Japanese Tutor</title>
+<style>
+  :root { --fs: 34px; --bg:#f6f4ef; --ink:#1d1d1f; --mute:#8b877e; --acc:#b3261e; --hl:#fff1c2; --now:#ffd54f; --ok:#1f7a3a; --key:#e0a800; --panel:#ecebe6; }
+  body.dark { --bg:#15161a; --ink:#ecebe6; --mute:#8d8a82; --acc:#ff8a80; --hl:#2c2a1e; --now:#7a6215; --ok:#7bd88f; --key:#d4a017; --panel:#202127; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); }
+  body { font-family:"Yu Gothic UI","Yu Gothic","Meiryo",system-ui,sans-serif; display:flex; flex-direction:column; }
+  #bar { display:flex; gap:.35rem; align-items:center; padding:.3rem .6rem; font:13px system-ui,"Segoe UI",sans-serif; border-bottom:1px solid #0001; flex:0 0 auto; flex-wrap:wrap; }
+  #bar .t { font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 1 8rem; }
+  button { font:inherit; border-radius:8px; border:1px solid #0002; background:transparent; color:inherit; cursor:pointer; }
+  body.dark button { border-color:#fff3; }
+  #bar button { padding:.12rem .45rem; }
+  #bar button.on { background:var(--ink); color:var(--bg); }
+  .chip { padding:.08rem .5rem; border-radius:99px; background:#0000000d; white-space:nowrap; }
+  body.dark .chip { background:#ffffff14; }
+  #status.speak { background:#e3f0ff; color:#1a4f9c; } #status.listen { background:var(--acc); color:#fff; }
+  #sync.exact { color:var(--ok); }
+  #text { flex:1 1 auto; overflow:auto; padding:5vh 6vw 30vh; font-size:var(--fs); line-height:2.35; scroll-behavior:smooth; }
+  #text p { margin:0 0 .9em; }
+  body.tate #text { writing-mode:vertical-rl; padding:4vh 6vw; line-height:2.1; }
+  body.tate #text p { margin:0 0 0 .9em; }
+  .s { opacity:.35; transition:opacity .25s, background .25s; border-radius:.2em; cursor:pointer; }
+  .s:hover { opacity:.7; }
+  body.guided .s.inpart { opacity:.8; }
+  .s.cur { opacity:1; background:var(--hl); padding-block:.6em .12em; box-decoration-break:clone; -webkit-box-decoration-break:clone; }  /* covers the furigana too */
+  .tok.said { color:var(--acc); }
+  .tok.now { background:var(--now); border-radius:.15em; color:var(--ink); padding-block:.6em .12em; }
+  .tok.bad { text-decoration:underline wavy var(--acc); text-underline-offset:.25em; }
+  .tok.key { border-bottom:.12em solid var(--key); }
+  .tok.keynow { background:color-mix(in srgb, var(--key) 45%, transparent); border-radius:.15em; padding-block:.6em .12em; }
+  .tok.skim { border-bottom:.07em dotted var(--mute); }
+  /* 縦: furigana sits on the right of each column, so the marks go on the left */
+  body.tate .tok.bad { text-decoration:none; border-left:3px dotted var(--acc); }
+  body.tate .tok.key { border-bottom:none; border-left:.12em solid var(--key); }
+  body.tate .tok.skim { border-bottom:none; border-left:.07em dotted var(--mute); }
+  rt { font-size:.48em; color:#9a7a1e; }
+  body.dark rt { color:#d9b860; }
+  body.nofuri rt { visibility:hidden; }
+  #dock { flex:0 0 auto; max-height:34vh; overflow:auto; border-top:1px solid #0001; padding:.5rem 1rem .4rem; font:17px/1.45 system-ui,"Segoe UI","Yu Gothic UI",sans-serif; background:var(--panel); }
+  #dock > div { margin:.2rem 0; }
+  .lab { font-size:11px; color:var(--mute); text-transform:uppercase; letter-spacing:.05em; margin-right:.4rem; }
+  #stepRow { font-size:22px; }
+  #stepLab { font-weight:700; margin-right:.4rem; }
+  #heard { font-family:"Yu Gothic UI","Meiryo",sans-serif; font-size:22px; }
+  #score { font-weight:700; }
+  #en { font-style:italic; }
+  #words { display:flex; flex-wrap:wrap; gap:.2rem .9rem; }
+  #words span { white-space:nowrap; }
+  #words b { font-family:"Yu Gothic UI","Meiryo",sans-serif; font-size:21px; }
+  #words i { color:#9a7a1e; font-style:normal; margin:0 .3rem; }
+  #words .k b { border-bottom:3px solid var(--key); }
+  #choices { display:flex; gap:.5rem; flex-wrap:wrap; padding:.4rem 1rem 0; background:var(--panel); }
+  #choices button { font-size:20px; padding:.45rem 1.1rem; background:var(--ink); color:var(--bg); }
+  #choices button + button { background:transparent; color:var(--ink); }
+  #ctl { flex:0 0 auto; padding:.5rem .6rem .4rem; background:var(--panel); border-top:1px solid #0001; font:15px system-ui,"Segoe UI",sans-serif; }
+  #ctl .crow { display:flex; flex-wrap:wrap; gap:.35rem; margin-bottom:.35rem; }
+  #ctl .crow.hidden { display:none; }
+  #ctl button { padding:.5rem .7rem; flex:1 1 auto; min-width:3.2rem; }
+  #ctl button.big { flex:4 1 auto; font-size:22px; }
+  #ctl .hint { color:var(--mute); font-size:13px; text-align:center; }
+  #choices kbd { font:13px system-ui; opacity:.6; margin-right:.4rem; }
+  #ctl button.main { background:var(--acc); color:#fff; border-color:var(--acc); }
+  #ctl button.mic.on { background:var(--acc); color:#fff; }
+  #wait { margin:auto; text-align:center; font:22px system-ui,sans-serif; color:var(--mute); padding:2rem; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="t" id="title">Follow along</span>
+  <span id="status" class="chip">idle</span>
+  <span id="newVer" class="chip hidden" style="cursor:pointer;background:#c33;color:#fff" onclick="location.reload()" title="The app was updated">new version: click to reload</span>
+  <span id="sync" class="chip" title="exact = the voice reports each word; timed = estimated from the reading">sync –</span>
+  <span id="lagBox" class="hidden" title="if the highlight runs ahead of the voice, press ▶ (later); if behind, ◀ (earlier)">
+    <button id="lagLess">◀</button><span id="lagVal" class="chip">0 ms</span><button id="lagMore">▶</button></span>
+  <button id="bFuri" title="furigana">ふりがな</button>
+  <button id="bEn" title="English of the current sentence">EN</button>
+  <button id="bTate" title="vertical writing (縦書き)">縦</button>
+  <button id="bDark" title="dark background">◐</button>
+  <button id="bSmall" title="smaller text (−)">A−</button>
+  <button id="bBig" title="bigger text (+)">A+</button>
+  <button id="bFull" title="fullscreen (F)">⛶</button>
+</div>
+<div id="wait">Waiting for the tutor…<br><small>Open a lesson in the main tutor window (http://127.0.0.1:7220).</small></div>
+<div id="text" class="hidden"></div>
+<div id="dock" class="hidden">
+  <div id="stepRow" class="hidden"><span id="stepLab"></span><span id="stepPrompt"></span></div>
+  <div id="rowCaption"><span class="lab">tutor</span><span id="caption"></span></div>
+  <div id="rowQ" class="hidden"><span class="lab">question</span><span id="q" style="font-size:22px"></span> <span id="qEn" style="color:var(--mute)"></span></div>
+  <div><span class="lab">heard</span><span id="heard"></span> <span id="score"></span></div>
+  <div id="rowMic" class="hidden" style="color:var(--bad, #c33)"><span class="lab">mic</span><span id="mic"></span></div>
+  <div id="rowGrade" class="hidden"><span class="lab">check</span><span id="grade"></span></div>
+  <div id="rowEn"><span class="lab">english</span><span id="en"></span></div>
+  <div><span class="lab" id="wordsLab">words</span><span id="words"></span></div>
+</div>
+<div id="choices" class="hidden"></div>
+<div id="ctl" class="hidden">
+  <div class="crow">
+    <button data-c="prev" title="previous part (←)">‹</button>
+    <button data-c="primary" class="main big" id="cGo" title="Space: start, skip the tutor, done talking, or the first choice">▶ Continue</button>
+    <button data-c="stop" title="pause (Esc)">■</button>
+    <button data-c="hear" id="cHear" title="hear the part again">↺</button>
+    <button data-c="next" title="next part (→)">›</button>
+    <button id="cMore" title="more controls">⋯</button>
+  </div>
+  <div class="crow hidden" id="more">
+    <button data-c="slow" id="cSlow" title="play slowly">🐢 Slow</button>
+    <button data-c="meaning" class="mic" id="cMeaning" title="gist: say what you caught">Gist</button>
+    <button data-c="keys" id="cKeys" title="this part's words (and its sentences, if they are asked)">Words</button>
+    <button data-c="shadow" class="mic" id="cShadow" title="repeat after me (R)">Shadow</button>
+    <button data-c="check" class="mic" id="cCheck" title="check question">Check</button>
+    <button data-c="mode" id="cMode" title="switch between guided parts and single sentences">Sentences</button>
+    <button data-c="mictest" title="which mic Chrome uses, and whether it hears you">🎤 test</button>
+  </div>
+  <div class="hint">🎧 Press ▶ once, then just talk. Say <b>again</b> · <b>slower</b> · <b>I don't know</b> · <b>skip</b> · <b>stop</b> · <b>yes</b>/<b>no</b><br>Keys: Space = continue · 1–4 = choices · Esc = pause · ← → = parts</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem("jt.follow." + k)) ?? d; } catch { return d; } },
+                set: (k, v) => localStorage.setItem("jt.follow." + k, JSON.stringify(v)) };
+const bc = new BroadcastChannel("jt-follow");
+let doc = null, cur = 0, spans = [], speaking = null, guided = true, part = null;
+
+// ------------------------------------------------------------ settings
+const opts = {furi: store.get("furi", true), en: store.get("en", true), tate: store.get("tate", false), dark: store.get("dark", false),
+              fs: store.get("fs", 34), lag: store.get("lag", 0)};
+function applyOpts() {
+  document.body.classList.toggle("nofuri", !opts.furi); $("bFuri").classList.toggle("on", opts.furi);
+  $("bEn").classList.toggle("on", opts.en); $("rowEn").classList.toggle("hidden", !opts.en);
+  document.body.classList.toggle("tate", opts.tate); $("bTate").classList.toggle("on", opts.tate);
+  document.body.classList.toggle("dark", opts.dark); $("bDark").classList.toggle("on", opts.dark);
+  document.documentElement.style.setProperty("--fs", opts.fs + "px");
+  $("lagVal").textContent = (opts.lag > 0 ? "+" : "") + opts.lag + " ms";
+  for (const k in opts) store.set(k, opts[k]);
+}
+$("bFuri").onclick = () => { opts.furi = !opts.furi; applyOpts(); };
+$("bEn").onclick = () => { opts.en = !opts.en; applyOpts(); };
+$("bTate").onclick = () => { opts.tate = !opts.tate; applyOpts(); scrollToCur(); };
+$("bDark").onclick = () => { opts.dark = !opts.dark; applyOpts(); };
+addEventListener("storage", e => { if (e.key === "jt.follow.dark") { opts.dark = store.get("dark", false); applyOpts(); } });  // the tutor window's ◐
+$("bSmall").onclick = () => { opts.fs = Math.max(18, opts.fs - 4); applyOpts(); scrollToCur(); };
+$("bBig").onclick = () => { opts.fs = Math.min(96, opts.fs + 4); applyOpts(); scrollToCur(); };
+$("lagLess").onclick = () => { opts.lag -= 80; applyOpts(); };
+$("lagMore").onclick = () => { opts.lag += 80; applyOpts(); };
+$("bFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+applyOpts();
+
+// ------------------------------------------------------------ controls: they press the same buttons in the tutor window
+$("more").classList.toggle("hidden", !store.get("more", true));  // all controls showing unless ⋯ hid them
+$("ctl").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "cMore") return store.set("more", !$("more").classList.toggle("hidden"));
+  const c = b.dataset.c; if (!c) return;
+  if (c === "mode") return bc.postMessage({type: "cmd", name: guided ? "sentences" : "guided"});
+  bc.postMessage({type: "cmd", name: c});
+});
+function setMode(g) {
+  guided = g;
+  document.body.classList.toggle("guided", g);
+  $("cSlow").textContent = g ? "🐢 Slow part" : "🐢 Slow";
+  $("cMeaning").textContent = g ? "Gist" : "🎤 Meaning";
+  $("cShadow").textContent = g ? "Shadow" : "🎤 Repeat";
+  $("cKeys").classList.toggle("hidden", !g); $("cCheck").classList.toggle("hidden", !g);
+  $("cMode").textContent = g ? "Sentences" : "Guided";
+  $("stepRow").classList.toggle("hidden", !g);
+  render();
+}
+
+// ------------------------------------------------------------ render
+function render() {
+  const has = !!doc;
+  for (const id of ["text", "dock", "ctl"]) $(id).classList.toggle("hidden", !has);
+  $("wait").classList.toggle("hidden", has);
+  if (!has) { $("title").textContent = "Follow along"; return; }
+  $("title").textContent = doc.title;
+  const marks = (guided && part && part.marks) || {};
+  let html = "", lastP = null;
+  spans = [];
+  doc.sentences.forEach((s, i) => {
+    const p = s.p ?? i;
+    if (p !== lastP) { if (lastP !== null) html += "</p>"; html += "<p>"; lastP = p; }
+    const mk = {}; (marks[i] || []).forEach(([k, kind, v]) => mk[k] = [kind, v]);
+    let off = 0;
+    const toks = s.tokens.map((t, k) => {
+      const start = off + (t.ws || "").length; off = start + t.s.length;
+      const inner = t.parts.map(x => x.r ? `<ruby>${esc(x.t)}<rt>${esc(x.r)}</rt></ruby>` : esc(x.t)).join("");
+      const m = mk[k], cls = m ? (m[0] === "key" ? `key${m[1] === part.keyNow ? " keynow" : ""}` : "skim") : "";
+      return {start, end: off, html: `${esc(t.ws || "")}<span class="tok ${cls}" id="t${i}_${k}" ${m && m[0] === "skim" ? `title="${esc(m[1])}"` : ""}>${inner}</span>`};
+    });
+    spans[i] = toks;
+    const inpart = part && i >= part.start && i < part.end;
+    html += `<span class="s ${i === cur ? "cur" : ""} ${inpart ? "inpart" : ""}" id="s${i}" data-i="${i}">${toks.map(t => t.html).join("")}</span>`;
+  });
+  html += "</p>";
+  $("text").innerHTML = html;
+  setCur(cur, true);
+}
+function setCur(i, force) {
+  if (!doc) return;
+  const changed = i !== cur || force;
+  cur = Math.max(0, Math.min(doc.sentences.length - 1, i));
+  document.querySelectorAll(".s.cur").forEach(el => el.classList.remove("cur"));
+  const el = $("s" + cur); if (el) el.classList.add("cur");
+  const s = doc.sentences[cur];
+  $("en").textContent = s.prepared ? (s.en || "") : "(the tutor is still preparing this sentence)";
+  if (guided && part) {
+    $("wordsLab").textContent = "key";
+    $("words").innerHTML = part.key.map((w, n) => `<span class="k" style="${n === part.keyNow ? "outline:2px solid var(--key);border-radius:6px;padding:0 .2rem" : ""}"><b>${esc(w.ja)}</b><i>${esc(w.reading)}</i>${esc(w.en)}</span>`).join("") || "<span style='color:var(--mute)'>nothing to drill here</span>";
+  } else {
+    $("wordsLab").textContent = "words";
+    $("words").innerHTML = (s.words || []).map(w => `<span><b>${esc(w.ja)}</b><i>${esc(w.reading)}</i>${esc(w.en)}</span>`).join("") || "<span style='color:var(--mute)'>—</span>";
+  }
+  if (changed) { clearSaid(cur); scrollToCur(); }
+}
+function scrollToCur() {
+  const el = $("s" + cur); if (!el) return;
+  el.scrollIntoView({block: "center", inline: "center", behavior: "smooth"});
+}
+function clearSaid(i) {
+  (spans[i] || []).forEach((_, k) => { const t = $(`t${i}_${k}`); if (t) t.classList.remove("said", "now"); });
+}
+function light(i, k) {  // tokens before k said, k now
+  (spans[i] || []).forEach((_, j) => { const t = $(`t${i}_${j}`); if (!t) return; t.classList.toggle("said", j < k); t.classList.toggle("now", j === k); });
+}
+
+// ------------------------------------------------------------ karaoke timing
+// Voices that report word boundaries (Windows voices) are followed exactly. For the others the time is spread over the
+// words by morae (from the readings, with pauses at commas), at the speed the tutor window measured for that voice.
+// The ◀ ▶ lag buttons shift the timed highlight if it runs ahead of or behind the voice.
+function tick() {
+  if (!speaking) return;
+  if (!speaking.exact) {
+    const u = speaking.units, total = u.reduce((a, b) => a + b, 0) || 1;
+    const p = Math.min(0.995, Math.max(0, (performance.now() - speaking.t0 - opts.lag) / speaking.est));
+    let acc = 0, k = 0;
+    for (; k < u.length; k++) { acc += u[k] / total; if (acc > p) break; }
+    light(speaking.i, Math.min(k, u.length - 1));
+  }
+  requestAnimationFrame(tick);
+}
+function status(text, cls) { $("status").textContent = text; $("status").className = "chip " + (cls || ""); }
+function syncChip(exact) {
+  $("sync").textContent = exact ? "sync: exact" : "sync: timed";
+  $("sync").className = "chip " + (exact ? "exact" : "");
+  $("lagBox").classList.toggle("hidden", !!exact);
+}
+
+// ------------------------------------------------------------ messages from the tutor window
+let gotState = false;
+// offer a reload when the app's files change (both windows must run the same version)
+let build0 = 0;
+const checkBuild = async () => { try { const h = await (await fetch("/api/health")).json();
+  build0 = build0 || h.build; $("newVer").classList.toggle("hidden", !h.build || h.build === build0); } catch {} };
+checkBuild(); setInterval(checkBuild, 20000);
+bc.onmessage = e => {
+  const m = e.data || {};
+  switch (m.type) {
+    case "state":
+      gotState = true;
+      doc = m.doc; if (m.cur !== undefined) cur = m.cur;
+      if (!doc) part = null;
+      render(); break;
+    case "mode": setMode(!!m.guided); break;
+    case "part": part = m; render(); scrollToCur(); break;
+    case "cur": setCur(m.i); break;
+    case "speak": {
+      if (m.i !== cur) setCur(m.i);
+      const units = m.units || (spans[m.i] || []).map(() => 1);
+      speaking = {i: m.i, t0: performance.now(), est: Math.max(400, m.est || 2000), units, exact: !!(m.book && m.exact)};  // book audio with word times: wait for its boundaries
+      if (m.exact !== null && m.exact !== undefined) syncChip(m.exact);
+      clearSaid(m.i); status("🔊 speaking", "speak"); requestAnimationFrame(tick); break;
+    }
+    case "boundary": {
+      if (!speaking || speaking.i !== m.i) break;
+      if (!speaking.exact) syncChip(true);
+      speaking.exact = true;
+      const toks = spans[m.i] || [];
+      let k = toks.findIndex(t => m.char < t.end); if (k < 0) k = toks.length - 1;
+      light(m.i, k); break;
+    }
+    case "speakEnd":
+      if (speaking && speaking.i === m.i) {
+        if (!speaking.exact) syncChip(false);
+        light(m.i, (spans[m.i] || []).length); speaking = null;
+        setTimeout(() => { if (!speaking) clearSaid(m.i); }, 900);  // don't leave the sentence red
+      }
+      status("idle"); break;
+    case "listen":
+      document.querySelectorAll("#ctl .mic").forEach(b => b.classList.toggle("on", !!m.on));
+      if (m.on) { status((m.lang === "ja" ? "🎤 話して" : "🎤 speak") + " · or: again / slower / skip", "listen"); $("heard").textContent = "…"; $("score").textContent = ""; }
+      else status("idle");
+      break;
+    case "heard": $("heard").textContent = m.text; $("rowMic").classList.add("hidden"); break;
+    case "micerr": $("mic").textContent = m.error + ": " + m.help; $("rowMic").classList.remove("hidden"); break;
+    case "mictest": $("mic").innerHTML = m.html.replace(/<button[\s\S]*<\/button>/, ""); $("rowMic").classList.remove("hidden"); $("rowMic").style.color = ""; break;
+    case "marks":
+      (spans[m.i] || []).forEach((_, k) => { const t = $(`t${m.i}_${k}`); if (t) t.classList.toggle("bad", m.marks[k] === false); });
+      $("score").textContent = m.score + "%";
+      $("score").style.color = m.score >= 85 ? "var(--ok)" : m.score >= 65 ? "#c98a00" : "var(--acc)";
+      break;
+    case "caption": $("caption").textContent = m.text; break;
+    case "step":
+      $("stepLab").textContent = m.label || ""; $("stepPrompt").textContent = m.prompt || "";
+      $("rowGrade").classList.add("hidden"); break;
+    case "grade":
+      $("rowGrade").classList.remove("hidden");
+      $("grade").innerHTML = `<b>${({right: "Right.", partly: "Partly.", wrong: "Not quite."})[m.verdict] || ""}</b> ${esc(m.text)}` +
+        (m.corrected ? ` <span style="font-size:21px">→ ${esc(m.corrected)}</span>` : "");
+      break;
+    case "question":
+      $("rowQ").classList.toggle("hidden", !m.ja); $("q").textContent = m.ja || ""; $("qEn").textContent = m.en || ""; break;
+    case "choices":
+      chOpts = m.options || [];
+      $("choices").innerHTML = chOpts.map((o, n) => `<button data-v="${esc(o)}"><kbd>${n === 0 ? "Space" : n + 1}</kbd>${esc(o)}</button>`).join("");
+      $("choices").classList.toggle("hidden", !chOpts.length);
+      goLabel(); break;
+    case "tts": tts = !!m.on; goLabel(); break;
+  }
+  if (m.type === "listen") { listening = !!m.on; goLabel(); }
+};
+// the big button says what Space will do right now
+let chOpts = [], tts = false, listening = false;
+function goLabel() {
+  $("cGo").textContent = listening ? "✓ Done talking" : chOpts.length ? "▶ " + chOpts[0] : tts ? "⏭ Skip" : "▶ Continue";
+}
+$("choices").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  bc.postMessage({type: "choose", value: b.dataset.v});
+});
+
+// click a sentence: go there and hear it. Space = replay this sentence (Shift = slow), arrows = previous/next,
+// Enter = first choice, Esc = stop, R = repeat after me, F = fullscreen, +/- = size
+$("text").addEventListener("click", e => {
+  const s = e.target.closest(".s"); if (!s) return;
+  bc.postMessage({type: "goto", i: +s.dataset.i, play: true, slow: e.shiftKey});
+});
+document.addEventListener("keydown", e => {
+  if (e.key === " ") { e.preventDefault(); bc.postMessage(guided && !e.shiftKey ? {type: "cmd", name: "primary"} : {type: "cmd", name: "sentence", slow: e.shiftKey}); }
+  else if (/^[1-4]$/.test(e.key)) { const b = $("choices").querySelectorAll("button")[+e.key - 1]; if (b) b.click(); }
+  else if (e.key === "ArrowRight" || e.key === "ArrowDown") bc.postMessage({type: "cmd", name: "next"});
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") bc.postMessage({type: "cmd", name: "prev"});
+  else if (e.key === "Enter") { const b = $("choices").querySelector("button"); if (b) b.click(); }
+  else if (e.key === "Escape") bc.postMessage({type: "cmd", name: "stop"});
+  else if (e.key.toLowerCase() === "r") bc.postMessage({type: "cmd", name: "shadow"});
+  else if (e.key.toLowerCase() === "f") $("bFull").click();
+  else if (e.key === "+" || e.key === "=") $("bBig").click();
+  else if (e.key === "-") $("bSmall").click();
+});
+
+setMode(true);
+bc.postMessage({type: "hello"});
+setTimeout(() => { if (!gotState) $("wait").innerHTML = "The main tutor window isn't open.<br><small>Open http://127.0.0.1:7220, then start or open a lesson.</small>"; }, 1500);
+</script>
+</body>
+</html>

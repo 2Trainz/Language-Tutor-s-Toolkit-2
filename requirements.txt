@@ -1,0 +1,5 @@
+# The tutor server (server.py) and its tools. Python 3.12+.
+jaconv
+fugashi
+unidic-lite
+numpy

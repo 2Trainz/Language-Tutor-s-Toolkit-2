@@ -1,0 +1,131 @@
+# Words any beginner-to-intermediate learner needs: the core list (tools/build_core_list.py) fails to build if one is
+# missing and core_list.v2.excluded.tsv gives no reason for it. The bank's check reads this same file.
+# One word per line, written as the list writes its `ja` (a kana word as kana). After the word, "# why".
+# Started 2026-12-13 after a filter silently dropped この, する, もう and 200 more (jt-wordlist).
+
+# demonstratives and question words: the 1-2 kana filter dropped them
+この      # demonstrative
+その      # demonstrative
+あの      # demonstrative
+これ      # demonstrative
+それ      # demonstrative
+あれ      # demonstrative
+ここ      # place word
+そこ      # place word
+どこ      # question word
+どれ      # question word
+どの      # question word
+どう      # question word / manner
+いつ      # question word
+何        # question word
+誰        # question word
+# the commonest verbs
+する      # was folded into 成る by re-tagging
+やる      # dropped as 1-2 kana
+なる      # basic verb
+ある      # basic verb (row 有る)
+いる      # basic verb (row 居る)
+行く      # basic verb
+来る      # basic verb
+帰る      # folded into 返る by UniDic
+見る      # basic verb
+聞く      # basic verb
+言う      # basic verb
+話す      # basic verb
+食べる    # basic verb
+飲む      # basic verb
+書く      # basic verb
+読む      # basic verb
+買う      # basic verb
+待つ      # basic verb
+思う      # basic verb
+分かる    # basic verb
+知る      # basic verb
+出る      # basic verb
+入る      # basic verb
+会う      # basic verb
+作る      # basic verb
+使う      # basic verb
+見つける  # dated lemma spelling 見付ける
+出かける  # dated lemma spelling 出掛ける
+信じる    # dated lemma spelling 信ずる
+感じる    # dated lemma spelling 感ずる
+# adverbs: dropped as 1-2 kana
+もう      # adverb
+また      # adverb
+まだ      # adverb
+そう      # adverb
+こう      # adverb
+ただ      # adverb
+もし      # adverb
+よく      # adverb
+とても    # adverb
+ちょっと  # adverb (row 一寸)
+少し      # adverb
+全部      # noun / adverb
+いきなり  # was filed under 劫 by re-tagging
+# body, people
+目        # TUBELEX files it only as the 番目 suffix
+耳        # body
+口        # body
+手        # body (one kana: real word, not a fragment)
+足        # body
+頭        # body
+顔        # body
+人        # person
+子供      # person
+友達      # person
+先生      # person
+私        # pronoun
+私たち    # split 私+達 by both taggers
+あなた    # pronoun
+彼        # pronoun
+彼女      # pronoun
+僕        # pronoun
+# school and home
+学校      # place
+宿題      # school (below the 6,000 cut in YouTube speech)
+辞書      # school (same)
+家        # home
+まま      # dropped as 1-2 kana
+# nature and time
+水        # nature
+山        # nature
+川        # nature
+海        # nature
+空        # nature
+雨        # nature
+火        # nature (one kana)
+木        # nature (one kana)
+日        # time (counter use)
+年        # time (counter use)
+時        # time
+今日      # time
+明日      # time
+昨日      # time
+昨夜      # time (below the 6,000 cut)
+今        # time
+朝        # time
+夜        # time
+# place words
+前        # place
+後ろ      # place
+上        # place
+下        # place
+中        # place
+外        # place
+右        # place
+左        # place
+# adjectives
+大きい    # adjective
+小さい    # adjective
+新しい    # adjective
+古い      # adjective
+良い      # adjective
+悪い      # adjective
+高い      # adjective
+安い      # adjective
+多い      # adjective
+少ない    # adjective
+好き      # adjective
+嫌い      # adjective

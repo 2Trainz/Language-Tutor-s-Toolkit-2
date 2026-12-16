@@ -1,0 +1,22 @@
+{
+ "source": "tanaka",
+ "built": "2026-12-13T19:58:33",
+ "source_now": {
+  "file": "data/dict/kanji.sqlite",
+  "sha1": "ab49828a81b5",
+  "size": 102223872,
+  "date": "2026-12-11T02:30:20"
+ },
+ "patches": [
+  {
+   "id": "tanaka-r1",
+   "kind": "rule",
+   "category": "homograph",
+   "touched": 27,
+   "when_written": 17,
+   "state": "applied",
+   "written_against": "ab49828a81b5"
+  }
+ ],
+ "source_changed": false
+}

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Student simulator · Japanese Tutor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#14161a; --card:#1d2026; --line:#2c313a; --ink:#e6e8ec; --mute:#98a0ad; --acc:#d9622b; --ok:#3fa66a; --bad:#c9504a; --warn:#c79a2e; --blue:#4a86c9; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:1180px; margin:0 auto; padding:1rem 1.2rem 4rem; }
+  h1 { font-size:1.35rem; margin:.2rem 0 .1rem; } h2 { font-size:1.05rem; margin:1.4rem 0 .5rem; }
+  .mute { color:var(--mute); } .small { font-size:.85rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.8rem 1rem; margin:.6rem 0; }
+  label { display:inline-flex; flex-direction:column; gap:.15rem; margin:.2rem .8rem .2rem 0; font-size:.85rem; color:var(--mute); }
+  select, input, button { background:#262a32; color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:.4rem .6rem; font:inherit; }
+  button { cursor:pointer; } button.main { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:700; }
+  .tiles { display:flex; flex-wrap:wrap; gap:.6rem; }
+  .tile { background:#23272f; border-radius:9px; padding:.55rem .9rem; min-width:118px; }
+  .tile b { display:block; font-size:1.7rem; line-height:1.15; } .tile span { font-size:.8rem; color:var(--mute); }
+  .bar { display:flex; height:16px; border-radius:5px; overflow:hidden; background:#2a2e36; }
+  .bar i { display:block; height:100%; }
+  .legend span { display:inline-block; margin-right:.9rem; font-size:.82rem; color:var(--mute); } .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:.3rem; }
+  .run { cursor:pointer; display:grid; grid-template-columns: 1.4fr 1fr 2fr; gap:.8rem; align-items:center; } .run:hover { border-color:var(--acc); }
+  .ex { display:grid; grid-template-columns: 230px 90px 1fr; gap:.6rem; align-items:center; padding:.22rem 0; border-top:1px solid var(--line); font-size:.9rem; }
+  .dots i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:3px; }
+  .line { padding:.3rem .6rem; margin:.25rem 0; border-radius:7px; }
+  .line.tutor { background:#1f2733; } .line.you { background:#2a2419; border-left:3px solid var(--acc); } .line.event { color:var(--mute); font-size:.84rem; } .line.step { font-weight:700; margin-top:.9rem; border-top:1px solid var(--line); padding-top:.5rem; }
+  .think { color:var(--mute); font-size:.84rem; font-style:italic; } .saw { color:#7d8696; font-size:.78rem; white-space:pre-wrap; }
+  .pill { display:inline-block; font-size:.74rem; padding:.02rem .45rem; border-radius:9px; margin-left:.35rem; color:#fff; }
+  iframe { width:100%; height:760px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  a { color:#8fb8ea; }
+</style></head><body><main>
+<h1>Student simulator</h1>
+<div class="mute">A made-up student takes a real lesson, so the tutor can be watched against someone who is not you. The student never sees Japanese: every Japanese word reaches it as a code-word (the sound, nothing behind it), and it knows only what its notebook holds. Nothing here is written to your progress or history. It uses the same local model, and waits while you are in a lesson.</div>
+
+<div class="card">
+  <label>Text <select id="fText"></select></label>
+  <label>Student <select id="fPersona"></select></label>
+  <label>Knows <select id="fLevel"><option value="none">no Japanese at all</option><option value="little">a little: small grammar words, 1 word in 8</option><option value="some">some: small grammar words, 1 word in 3</option></select></label>
+  <label>Part size <select id="fSize"><option>short</option><option>medium</option><option>long</option></select></label>
+  <label>Parts <input id="fParts" type="number" min="1" max="6" value="1" style="width:4.5rem"></label>
+  <label>Words <select id="fDepth"><option value="2">Key words</option><option value="3">Key + marked</option><option value="4">Every word</option></select></label>
+  <label>Sentences <select id="fGoal"><option value="meaning">The meaning</option><option value="off">Not asked</option><option value="all">Meaning + how it's built</option></select></label>
+  <label>Turn limit <input id="fTurns" type="number" min="5" max="300" value="90" style="width:5rem"></label>
+  <label>&nbsp;<button class="main" id="bRun">▶ Run and watch</button></label>
+  <div class="small mute" id="fNote"></div>
+</div>
+<div id="watch"></div>
+
+<h2>Runs</h2>
+<div id="runs" class="mute">Loading…</div>
+<div id="report"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const post = (p, b) => fetch(p, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b || {})}).then(r => r.json());
+const MOOD = {fine: "#3fa66a", unsure: "#c79a2e", confused: "#b06ad0", frustrated: "#c9504a", bored: "#6b7280", "?": "#444"};
+const END = {"got it": "#3fa66a", "told": "#c79a2e", "moved on (comes back later)": "#c9504a", "no answer": "#6b7280", "(left open)": "#444", "not this time: full circle next": "#4a86c9"};
+const bar = (obj, colors) => { const tot = Object.values(obj).reduce((a, b) => a + b, 0) || 1;
+  return `<div class="bar">${Object.entries(obj).map(([k, v]) => `<i title="${esc(k)}: ${v}" style="width:${100 * v / tot}%;background:${colors[k] || "#555"}"></i>`).join("")}</div>` +
+    `<div class="legend">${Object.entries(obj).map(([k, v]) => `<span><i style="background:${colors[k] || "#555"}"></i>${esc(k)} ${v}</span>`).join("")}</div>`; };
+let meta = null;
+async function load() {
+  meta = await post("/api/sim/runs", {});
+  if (!$("fText").options.length) {
+    $("fText").innerHTML = meta.texts.map(t => `<option value="${esc(t.id)}">${esc(t.title)} (${t.sentences} sentences)</option>`).join("");
+    $("fPersona").innerHTML = Object.entries(meta.personas).map(([k, v]) => `<option value="${k}" title="${esc(v)}">${k}</option>`).join("");
+    $("fPersona").onchange = () => { $("fNote").textContent = "This student: " + meta.personas[$("fPersona").value]; }; $("fPersona").onchange();
+  }
+  $("runs").innerHTML = meta.runs.length ? meta.runs.map(r => { const s = r.summary, m = r.meta || {};
+    return `<div class="card run" onclick="show('${esc(r.run)}')"><div><b>${esc(m.persona || "?")}</b> · knows ${esc(m.level || "?")}<br><span class="small mute">${esc(r.at || "")} · ${esc(m.title || m.text || "")} · ${esc(m.size || "")} · ${esc(m.stop || "")}</span></div>
+      <div><b>${s.student_turns}</b> turns · <b>${r.exercises}</b> exercises<br><span class="small mute">${(s.learned || []).length} words learned · ${s.talks} talks</span></div>
+      <div>${bar(s.ends || {}, END)}</div></div>`; }).join("") : "No runs yet.";
+  if (location.hash.length > 1) show(location.hash.slice(1));
+}
+async function show(run) {
+  const r = await post("/api/sim/runs", {run}); if (r.error) return;
+  location.hash = run;
+  const s = r.summary, m = r.meta || {}, maxT = Math.max(1, ...s.exercises.map(x => x.turns));
+  const got = (s.ends["got it"] || 0), n = s.exercises.length || 1;
+  $("report").innerHTML = `<h2>Run ${esc(r.run)}: ${esc(m.persona)} student, knows ${esc(m.level)}</h2>
+   <div class="small mute">${esc(r.at)} · ${esc(m.title || m.text)} · part size ${esc(m.size)} · words ${m.depth} · sentences ${esc(m.sgoal)} · ended: ${esc(m.stop)}</div>
+   <div class="card"><div class="tiles">
+     <div class="tile"><b>${s.student_turns}</b><span>things the student said</span></div>
+     <div class="tile"><b>${got} of ${s.exercises.length}</b><span>exercises ended "got it"</span></div>
+     <div class="tile"><b>${(s.student_turns / n).toFixed(1)}</b><span>turns per exercise</span></div>
+     <div class="tile"><b>${s.learned.length}</b><span>words into the notebook</span></div>
+     <div class="tile"><b>${s.talks}</b><span>talks with the tutor</span></div>
+     <div class="tile"><b>${s.tutor_repeats}</b><span>tutor lines said again</span></div>
+     <div class="tile"><b>${s.changes.length}</b><span>changes the tutor made</span></div></div>
+     <h2>How the exercises ended</h2>${bar(s.ends, END)}
+     <h2>How the student felt, turn by turn</h2>${bar(s.moods, MOOD)}
+     <h2>What the student did</h2>${bar(s.kinds, {say: "#4a86c9", answer: "#4a86c9", dont_know: "#6b7280", ask: "#d9622b", skip: "#c9504a", move_on: "#c9504a", tell_me: "#c79a2e", choose: "#3b7f7a"})}
+   </div>
+   <div class="card"><h2 style="margin-top:0">Each exercise</h2>
+     ${s.exercises.map(x => `<div class="ex"><div>${esc(x.about)}</div><div><span class="pill" style="background:${END[x.end || "(left open)"] || "#555"}">${esc(x.end || "left open")}</span></div>
+       <div><div class="bar" style="height:9px;width:${Math.max(4, 100 * x.turns / maxT)}%"><i style="width:100%;background:#4a86c9"></i></div>
+       <span class="dots">${x.moods.map(q => `<i title="${q}" style="background:${MOOD[q] || "#444"}"></i>`).join("")}</span> <span class="small mute">${x.turns} turns${x.talks ? " · " + x.talks + " talk" : ""}</span></div></div>`).join("")}
+   </div>
+   <div class="card"><h2 style="margin-top:0">The notebook at the end <span class="mute small">${r.notebook.length} words</span></h2>
+     <div class="small">${r.notebook.map(w => `<span title="${esc(w.code)} · ${esc(w.src)}" style="display:inline-block;margin:.12rem .5rem .12rem 0;${/^turn/.test(w.src) ? "color:#fff" : "color:#98a0ad"}">${esc(w.ja)} = ${esc(w.meaning)}</span>`).join("") || "empty"}</div>
+     <div class="small mute">White: learned in this lesson. Grey: known before, or a gloss on screen.</div></div>
+   <div class="card"><h2 style="margin-top:0">The lesson, line by line</h2>
+     <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="cSaw" onchange="document.querySelectorAll('.saw').forEach(e => e.style.display = this.checked ? '' : 'none')"> show what the student saw (code-words)</label>
+     ${r.events.map(e => { const q = e.sim;
+       if (e.who === "you") return `<div class="line you"><b>Student:</b> ${esc(e.text)} <span class="pill" style="background:${MOOD[q && q.mood] || "#555"}">${esc(q ? q.mood : "")}</span>
+         ${q && q.thinking ? `<div class="think">thinks: ${esc(q.thinking)}</div>` : ""}${q && q.added && q.added.length ? `<div class="small">📓 notes: ${q.added.map(a => esc(a.ja) + " = " + esc(a.meaning)).join("; ")}</div>` : ""}
+         ${q && q.saw ? `<div class="saw" style="display:none">heard: ${esc((q.saw.played || []).join(" | "))}\ntutor: ${esc((q.saw.tutor || []).join(" | "))}\nsaid: ${esc(q.raw || "")}</div>` : ""}</div>`;
+       if (e.who === "tutor") return `<div class="line tutor"><b>Tutor:</b> ${esc(e.text)}</div>`;
+       if (e.who === "step") return `<div class="line step">${esc(e.text)}</div>`;
+       return `<div class="line event">${esc(e.who)}: ${esc(e.text)}</div>`; }).join("")}
+   </div>`;
+  $("report").scrollIntoView({behavior: "smooth"});
+}
+$("bRun").onclick = () => {
+  const run = "r" + new Date().toLocaleString("sv").replace(/\D/g, "").slice(2, 14) + "-" + $("fPersona").value + "-" + $("fLevel").value;
+  const q = new URLSearchParams({sim: $("fPersona").value, level: $("fLevel").value, text: $("fText").value, size: $("fSize").value, parts: $("fParts").value,
+    depth: $("fDepth").value, sgoal: $("fGoal").value, turns: $("fTurns").value, run});
+  $("watch").innerHTML = `<div class="small mute">Running <b>${esc(run)}</b>. The real lesson page, driven by the student. A part the tutor has not planned yet takes 15–40 s first.</div><iframe src="/?${q}"></iframe>`;
+};
+addEventListener("message", e => { if (e.data && e.data.sim && e.data.done) load().then(() => show(e.data.sim)); });
+load();
+</script></body></html>
