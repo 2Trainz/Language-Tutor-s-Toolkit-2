@@ -1,4 +1,4 @@
-"""Writes data/dict/core_list.v2.json, the ranked word list the Quick questions bands and the word bank are cut from.
+"""Writes data/dict/core_list.v3.json, the ranked word list the Quick questions bands and the word bank are cut from.
 Rows: ja, kana, en, n, rank, rank_basis. The id other tools build from a row is w:<ja>[<kana in hiragana>].
 
 Sources (both downloaded 2026-12-11):
@@ -21,8 +21,10 @@ How it ranks (rank_basis says which way a row got its place):
                      shared out by the readings' shares in the Tanaka sentences, tagged with the same tagger
   counter_use        as above, but the reading is mostly after a number (年 ねん, 歳 さい), or the lemma is a counter
   suffix_merged      目: TUBELEX has it only as a suffix (番目), the eye's count is inside
+  written_form       the lemma is dropped for its commonest use (勝ち: mostly 〜がち; じゃあ: under the particle で), but
+                     the base-form file has this written form as a word of its own: placed by that form's videos
   tanaka_estimate    a must-have word no source counts whole, placed by its Tanaka count against the tubelex rows
-Rows that existed before keep their id (ja + kana) and only move in rank: evidence in his picture is keyed by id.
+Rows that existed before keep their id (ja + kana) and only move in rank: a learner's evidence is keyed by id.
 A new row takes the spelling people write (the commonest base form): する, また, 帰る, 見つける. An old row is respelled
 the same way when it is the same JMdict word, written 3x as often, and no evidence uses its id (見付ける -> 見つける);
 a ずる verb becomes its じる form (感ずる -> 感じる: UniDic files every 感じ- form under 感ずる, so no count can split them).
@@ -33,12 +35,16 @@ interjections (はい, うん), onomatopoeic fragments (ぱっ), 1-2 kana forms 
 "words" that are mostly written in kana, i.e. tokenizer pieces (櫓 from ろ), the hand-read FRAGMENTS (然 from さ, 出
 from で), and a reading that keeps
 no share after a reading split. tools/core_list_must.txt is checked: the build fails on a must-have word that is
-neither in the list nor excluded with a reason. data/dict/core_list.v2.changes.tsv: every id, old -> new rank, why.
+neither in the list nor excluded with a reason. data/dict/core_list.v3.changes.tsv: every id, v1 -> new rank, why;
+core_list.v3.diff_from_live.tsv: the step from the list the tutor uses (core_list.json).
 
 History: 2026-12-11 first spoken-frequency list (core_list.json, 6,000 rows; the Tanaka list before it is
 core_list.tanaka.json). 2026-12-13 v2 (10,000 rows): a 1-2 kana filter had dropped この, する, もう and ~200 more;
 re-keying through modern_form() had put する inside 成る and いきなり inside 劫; one-kanji readings were guessed.
-Run with the venv python:  tools/build_core_list.py   (writes the v2 files only; core_list.json is not touched)
+2026-12-16 v3 (built; the tutor still uses v2): written forms of dropped lemmas (じゃあ 142, 臭い,
+勝ち, 振り, 兼ねる, 河原); 割り folded into 割. Not caught: ふう "way", counted inside 風[かぜ] (a reading the split
+leaves alone because かぜ is the majority).
+Run with the venv python:  tools/build_core_list.py   (writes the v3 files only; core_list.json is not touched)
 """
 import collections, gzip, json, lzma, os, re, sqlite3, statistics, struct, sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,10 +53,13 @@ import server as S
 
 SRC = os.path.join(HERE, "data", "dict", "src")
 DICT = os.path.join(HERE, "data", "dict")
-OLD = os.path.join(DICT, "core_list.json")             # v1: read for ids and old ranks, never written here
-OUT = os.path.join(DICT, "core_list.v2.json")
-EXCL = os.path.join(DICT, "core_list.v2.excluded.tsv")
-CHG = os.path.join(DICT, "core_list.v2.changes.tsv")
+OLD = os.path.join(DICT, "core_list.v1.json")          # v1: the ids and kana every later list keeps; never written here
+LIVE = os.path.join(DICT, "core_list.json")            # the list the tutor uses now (v2): the new list is diffed against it
+OUT = os.path.join(DICT, "core_list.v3.json")
+EXCL = os.path.join(DICT, "core_list.v3.excluded.tsv")
+CHG = os.path.join(DICT, "core_list.v3.changes.tsv")   # against v1, as v2's was
+DIFF = os.path.join(DICT, "core_list.v3.diff_from_live.tsv")
+RESCUE_FROM = {"suffix", "particle_or_auxiliary", "interjection", "proper_noun", "symbol", "prefix"}
 MUST = os.path.join(HERE, "tools", "core_list_must.txt")
 EVID = os.path.join(HERE, "data", "learners", "main", "ja", "picture", "evidence.jsonl")  # read only
 N = 10000
@@ -182,6 +191,16 @@ def kana_entries(k):
     return S._dict().execute("SELECT count(DISTINCT e.id) FROM form f JOIN entry e ON e.id=f.id WHERE f.form=? AND e.common=1", (k,)).fetchone()[0]
 
 
+def kana_is_listed(k, agg):
+    """Is this kana a reading of a word the list has under a kanji key? (ほう: 方; とる: 取る; くま: 熊)"""
+    ks = {k, hira(k), "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in hira(k))}
+    for kana in ks:
+        for (form,) in S._dict().execute("SELECT f.form FROM entry e JOIN form f ON f.id=e.id WHERE instr(e.kana, ?)", ('"' + kana + '"',)):
+            if form != k and KANJI.search(form) and form in agg:
+                return True
+    return False
+
+
 def key(w):
     """The tutor's key for a dictionary form (v1; still used for compounds). S.modern_form() re-tags its input, and a
     lone kanji out of context comes back as a name or a suffix (時 -> ジ), so a form JMdict calls common is kept."""
@@ -295,6 +314,7 @@ def main():
 
     # 0. written forms per UniDic lemma (する under 為る, 帰る under 返る), by videos
     lspell = collections.defaultdict(collections.Counter)
+    lforms = collections.defaultdict(list)   # lemma -> (form, videos, count, pos): each written form's own use
     base_v = collections.Counter()   # every written form, also those the tagger splits (十分 -> 十 + 分)
     for r in tube("tubelex-ja-base-pos.tsv.xz"):
         base_v[r["word"]] += int(r["videos"])
@@ -302,9 +322,10 @@ def main():
             t = list(S.RAW_TAGGER(r["word"]))
             if len(t) == 1:
                 lspell[(t[0].feature.lemma or r["word"]).split("-")[0]][r["word"]] += int(r["videos"])
+                lforms[(t[0].feature.lemma or r["word"]).split("-")[0]].append((r["word"], int(r["videos"]), int(r["count"]), r["pos"]))
 
     # 1. single words: TUBELEX lemmas under their key
-    agg, lem_key = {}, {}
+    agg, lem_key, dropped = {}, {}, {}
     for r in tube("tubelex-ja-lemma-pos.tsv.xz"):
         v = int(r["videos"])
         if v < MIN_VIDEOS:
@@ -312,6 +333,7 @@ def main():
         lem = r["word"].split("-")[0]
         why = drop_reason(r)
         if why:
+            dropped[lem] = why
             if v >= LIST_EXCLUDED_FROM:
                 excluded.append((lem, lspell[lem].most_common(1)[0][0] if lspell[lem] else lem, v, r["pos"], why))
             continue
@@ -343,10 +365,46 @@ def main():
         a["lemmas"].append(lem)
         a["spell"].update(lspell[lem])
 
+    # 1b. a lemma dropped for its commonest use can have a written form that is a word of its own: 勝ち "a win" (2,137
+    # videos as a noun) under 〜がち "tends to" (4,305), じゃあ "well then" under the particle で, ふう "way" under the
+    # interjection ふう. Such a form gets a row at its own count, if JMdict calls it common and no lemma kept gives it
+    # already. Pieces are not rescued: one kana alone, and the onomatopoeia / grammar-stem drops (そ, しゅ).
+    spelled = {s: m for m, a in agg.items() for s in a["spell"] if s != m}   # a form already counted under another key
+    rescued = []
+    for lem, why in dropped.items():
+        if why not in RESCUE_FROM:
+            continue
+        for f, fv, fc, fpos in lforms.get(lem, ()):
+            if fv < MIN_VIDEOS or f in spelled or f.isascii() or not common(f):
+                continue
+            if not KANJI.search(f):
+                if why == "proper_noun":
+                    continue    # メリー, ボー: a name's kana form tagged as a noun is still mostly the name
+                # a kana form is mostly a word already in the list, written in kana (とる = 取る, ほう = 方, あう = 会う),
+                # and those uses are counted under it: kana verbs and adjectives, and kana read as a listed word, stay out
+                if len(hira(f)) == 1 or infl(fpos) or kana_is_listed(f, agg):
+                    continue
+            a = agg.get(f)
+            if a is not None and a["videos"] * 10 > fv:
+                continue        # its own lemma already counts it; only a row that clearly misses the word is lifted
+                                # (じゃあ: 84 videos as its own lemma, 23,750 as a written form). Not カール, ポール:
+                                # a name's forms lifting a listed noun by 2x would move the ruler, not fill a hole
+            a = agg.setdefault(f, {"n": 0, "videos": 0, "infl": infl(fpos), "pos": fpos, "lemmas": [], "spell": collections.Counter()})
+            a["rescued"] = why
+            a["n"] += fc
+            a["videos"], a["pos"] = fv, fpos   # じゃあ: its own lemma has 84 videos, the written form 23,750
+            a["lemmas"].append(lem)
+            a["spell"][f] += fv
+            spelled.setdefault(f, f)
+            notes[f].add(f"written_form:{lem}({why})")
+            rescued.append((f, lem, why, fv))
+
     # 2. rows: one per key, or one per dictionary word when UniDic files two under one lemma (帰る inside 返る)
     rows, used_ja = [], set()
 
     def basis_of(a):
+        if a.get("rescued"):
+            return "written_form"
         if a["pos"].startswith("接尾辞"):
             return "suffix_merged" if any(x in SUFFIX_KEEP for x in a["lemmas"]) else "counter_use"
         return "tubelex"
@@ -639,6 +697,23 @@ def main():
         print("FAIL: must-have words neither in the list nor excluded:", " ".join(missing))
         sys.exit(1)
     json.dump(out, open(OUT, "w", encoding="utf-8", newline="\n"), ensure_ascii=False)
+    # the step from the list in use: what a bank rebuild on this list would change
+    live = {wid(x["ja"], x["kana"]): x for x in json.load(open(LIVE, encoding="utf-8"))}
+    now = {wid(x["ja"], x["kana"]): x for x in out}
+    with open(DIFF, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("id\tlive_rank\tnew_rank\trank_basis\tnote\n")
+        for i, x in now.items():
+            if i not in live:
+                fh.write(f"{i}\t\t{x['rank']}\t{x['rank_basis']}\tnew\n")
+            elif live[i]["rank"] != x["rank"] or live[i]["rank_basis"] != x["rank_basis"]:
+                fh.write(f"{i}\t{live[i]['rank']}\t{x['rank']}\t{x['rank_basis']}\t\n")
+        for i, x in live.items():
+            if i not in now:
+                fh.write(f"{i}\t{x['rank']}\t\t\tgone{' (HAS EVIDENCE)' if i in evid else ''}\n")
+    moved = [abs(live[i]["rank"] - x["rank"]) for i, x in now.items() if i in live]
+    print(f"against the live list: {sum(1 for i in now if i not in live)} new, {sum(1 for i in live if i not in now)} gone, "
+          f"{sum(1 for d in moved if d)} moved (most {max(moved)}) -> {os.path.relpath(DIFF, HERE)}")
+    print("written forms rescued:", " ".join(f"{f}({lem},{why},{v})" for f, lem, why, v in sorted(rescued, key=lambda t: -t[3])))
     report(out, old, old_rank, evid, must, must_excl, renamed_from)
 
 

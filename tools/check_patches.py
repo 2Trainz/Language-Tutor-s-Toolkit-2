@@ -730,7 +730,7 @@ ok(131, "recall plan tool: 月[つき] asks つき; 歩く hints あ / あ ・ �
 ok(132, "closed day: the card has no dial and no \"+ longer\" promise; steps still waiting are listed as Next time, "
         "with a start button; the open day keeps the dial",
    "const chips = today.closed ? doneChips + `<span class=\"done\">✓ Closed</span>`" in _pg
-   and "Next time:</span>" in _pg and "Want more anyway? Press + longer." not in _pg
+   and "Next time (planned for another day)" in _pg and "Start early" in _pg and "Want more anyway? Press + longer." not in _pg
    and "<div class=\"spine\">${chips}</div>${dial}`;" in _pg)
 
 # 2026-12-14: the net (#133). Known answers: the default lever, the piles for each kind of row, the lever never sorts.
@@ -891,7 +891,7 @@ ok(154, "plan triggers: checked after each story line, recorded in test mode, li
 # 2026-12-15: a review fitted to a shorter day asks only what fits (#155).
 ok(155, "a review fitted to the dial asks only the words that fit its minutes",
    callable(getattr(S, "review_pace", None)) and S.review_pace() > 0 and "startReview(b.fits)" in _pg
-   and "due words fit the time left" in _pg and 'b["fits"] = max(1' in _sv)
+   and "due words fit now; the rest stay due" in _pg and 'b["fits"] = max(1' in _sv)
 
 # 2026-12-16: recordings are kept for good (#156); the record is backed up at each start and day close (#157).
 ok(156, "no recording is ever trimmed: both caps and their delete loops are gone",
@@ -928,6 +928,207 @@ for _f, _n in re.findall(r"`([\w/.-]+\.(?:py|txt|html))(?:: (\w+))?`", _lang):
 ok(160, "every fix to a shared resource says where its problem comes from; code-applied fixes and the language map point at names that exist",
    all(r.get("cause") for r in _rows) and not _where_bad and not _map_bad, (_where_bad, _map_bad,
    [r["id"] for r in _rows if not r.get("cause")]))
+
+# 2026-12-16: a recording lined up by sound (#161): the transcriber's spelling no longer decides the clips.
+_ak = open(os.path.join(HERE, "tools", "align_audio_kana.py"), encoding="utf-8").read()
+ok(161, "the kana aligner reads each transcript segment whole and starts clips on whole words",
+   "S.tokens(text)" in _ak and "anchors[k][0][1][2] - PAD_IN" in _ak)
+
+# 2026-12-16: a text's grade checked against an outside order (#162).
+_gt = open(os.path.join(HERE, "tools", "grade_texts.py"), encoding="utf-8").read()
+ok(162, "the text grade reports load (sentence length + new words per sentence) and checks itself against Tadoku's levels",
+   all(x in _gt for x in ('"load"', "chars_per_sentence", "new_per_sentence", "spearman(lvl", "CARRIED", "kana-commonest")))
+sys.path.insert(0, os.path.join(HERE, "tools"))
+import grade_texts as _gr  # noqa: E402
+ok(162, "the rank correlation helper: same order 1, reversed -1",
+   (round(_gr.spearman([1, 2, 3, 4], [10, 20, 30, 40]), 2) == 1.0 and round(_gr.spearman([1, 2, 3], [3, 2, 1]), 2) == -1.0))
+
+# 2026-12-16: picture books placed on their pages (#163).
+_bb = open(os.path.join(HERE, "tools", "build_book.py"), encoding="utf-8").read()
+ok(163, "a book's sentences are placed from the PDF's text layer, furigana left out, pages git-ignored",
+   all(x in _bb for x in ("-bbox-layout", "FURIGANA_SHARE", "PAGE_NO", "def poppler_bin"))
+   and "data/books/" in open(os.path.join(HERE, ".gitignore"), encoding="utf-8").read())
+
+# 2026-12-16: the page view (#164).
+_ix = open(os.path.join(HERE, "static", "index.html"), encoding="utf-8").read()
+_sv = open(os.path.join(HERE, "server.py"), encoding="utf-8").read()
+ok(164, "a book opens on its pages: lines tap to play, words tap to look up (kept by bank item), English hidden until asked",
+   all(x in _ix for x in ("async function openBook", "function bvWord", "/api/book/look", 'store.get("bookHideEn", true)', "dry: CHK_DRY"))
+   and all(x in _sv for x in ("def book_view", "def book_look", "book_log.jsonl", '"/api/book/look"', r'(\d{3})\.png')))
+
+# 2026-12-16: four L0 books; the aligner places unheard lines by the voice, reads digits (#165).
+_al = open(os.path.join(HERE, "tools", "align_audio_kana.py"), encoding="utf-8").read()
+ok(165, "the recording aligner reads digits with their counter and places unheard lines by where the voice is",
+   all(x in _al for x in ("def token_kana", "NATIVE", "def voiced", "def share_gap")) and "[・.]{2,}" in _bb)
+
+# 2026-12-16: a ――…―― thought stays whole when the text is cut into sentences (#166).
+ok(166, "the sentence splitter keeps a closing ―― with its sentence (――これはおもしろい！――)",
+   "dash_open" in _sv and "closes_dash" in _sv)
+
+# 2026-12-16: the doctrine (notes/DOCTRINE.md) applied to the build side (#167).
+_pf = open(os.path.join(HERE, "notes", "plan_format.md"), encoding="utf-8").read()
+ok(167, "every net leads with Japanese cues; recall marked superseded; plans retired, never deleted; frequency labelled as use, not ease",
+   "if not langs:  # every net leads with Japanese" in _sv and "Superseded by `net`" in _pf and "never delete a plan" in _pf
+   and "An interrupted net stays open" in _pf and '"Most frequent words"' in _sv)
+
+# 2026-12-16: conversation, from the Tutor chat's research (to_build 15, 16; notes/DOCTRINE.md §5, §5b).
+ok(168, "talk has a scene mode: repeated runs with shrinking budgets, a varied run, ask-backs, prompts on targets; open until every run is kept",
+   "def scene_turn(" in _sv and "SCENE_SHRINK" in _sv and '"/api/talk/scene"' in _sv and "scene_runs_done(d, pl['id'], i) <" in _sv.replace('"', "'"))
+ok(169, "every talk answer carries pauses at 0.25 s, freezes, runs and rates from the audio; onset where the mic opens on its own",
+   "FLUENCY_CUT = 0.25" in _sv and '"fluency": speech_measures(raw, d.get("lead"), mora)' in _sv)
+ok(170, "a scene turn is judged before the line is written; a slot target's slip is echoed back, never corrected",
+   "def _scene_judge(" in _sv and "def _scene_slot(" in _sv and 'wrong[0].get("by") == "code"' in _sv)
+ok(171, "review: one uncapped count, one run a step, scored on the meaning, a slow lane, fixed Japanese-first rungs, circled words reach the box",
+   "def due_items(p: dict, limit=None" in _sv and "def slow_lane(" in _sv and "def pack_marked_events(" in _sv and "def review_neighbour(" in _sv
+   and "spec.rungs" in _ix and "it.mode === \"say\"" in _ix)
+
+# 2026-12-16: Talk it out (#172).
+ok(172, "a ramble is kept with the pauses written in place, its restarts and its measures; hear.py takes 150 s",
+   callable(getattr(S, "ramble_marked", None))
+   and S.ramble_marked([{"w": "カエ", "s": 0.0, "e": 0.5}, {"w": "カエル", "s": 1.4, "e": 2.0}], [{"s": 0.55, "e": 1.35}])[0] == "カエ (0.8) カエル"
+   and S.ramble_marked([{"w": "カエ", "s": 0.0, "e": 0.5}, {"w": "カエル", "s": 1.4, "e": 2.0}], [{"s": 0.55, "e": 1.35}])[1][0]["kind"] == "restart"
+   and "async function dayRamble(" in _ix and "LONG_SECONDS" in open(os.path.join(HERE, "hear.py"), encoding="utf-8").read())
+
+# 2026-12-16: a second session after the close gets its own dial (#173).
+ok(173, "a plan after the day was closed is measured by its own minutes, and starting it opens the day again",
+   "dial_minutes = round(sum(" in _sv and "closed = bool(closed_at) and closed_at >= last_start" in _sv)
+
+# 2026-12-16: a closed day's three looks (#174).
+ok(174, "a plan with steps left on a closed day is today's (its 'for', or written after the close) or later's, never by its name",
+   callable(getattr(S, "plan_when", None))
+   and S.plan_when({}, {"id": "x", "for": "later"}, [0], "2026-12-16", "2026-12-16T16:00:00") == "later"
+   and S.plan_when({}, {"id": "x", "for": "today"}, [0], "2026-12-16", "2026-12-16T16:00:00") == "today"
+   and "More for today, agreed with the Tutor chat" in _ix and "Next time (planned for another day)" in _ix)
+
+# 2026-12-16: the coffee scene's false slips, the repeat ask, the lost stop press (#175).
+_t175 = {"after": "コーヒー", "form": "を"}
+ok(175, "a slot is filled only by a particle after the word (です / お願い / nothing = absent); 'slower' repeats the last line; "
+        "talk buttons act on the press",
+   S._scene_slot(_t175, "コーヒーです")["status"] == "absent" and S._scene_slot(_t175, "コーヒーお願いします")["status"] == "absent"
+   and S._scene_slot(_t175, "はいコーヒー")["status"] == "absent" and S._scene_slot(_t175, "コーヒーをお願いします")["status"] == "right"
+   and S._scene_slot(_t175, "コーヒーがほしい")["status"] == "wrong"
+   and S.scene_turn({"scene": {"id": "x", "situation": "s", "opening": "o", "targets": []}, "heard": "ゆっくりお願いします",
+                     "history": [{"who": "partner", "ja": "ご注文は？"}]}).get("kind") == "repeat"
+   and 'document.addEventListener("pointerdown"' in _ix)
+
+# 2026-12-16: scenes with several small goals (#176).
+_sc176 = S.scene_args({"situation": "s", "opening": "o", "repeat": 2, "vary": "v", "goals": ["a", "b", "c", "d", "e"], "per_run": 3})
+ok(176, "a scene's goals: each run draws per_run of them, the first always, the same on every reload; no goals = as before",
+   len(_sc176["run_goals"]) == 3 and all(len(g) == 3 and g[0] == "a" for g in _sc176["run_goals"][:2]) and len(_sc176["run_goals"][2]) == 4  # #179: + the surprise
+   and S.scene_args(_sc176)["run_goals"] == _sc176["run_goals"] and S.scene_args({"goal": "x"})["run_goals"] == []
+   and "handled" in S.SCENE_JUDGE_GOALS_SCHEMA["required"] and "goals: gs, dry: CHK_DRY" in _ix)
+
+# 2026-12-16: a plan for another day never becomes tonight's Next (#177).
+ok(177, "a dated plan is 'later' before its day and 'today' from it; an open day with only a later plan offers nothing more",
+   S.plan_when({}, {"id": "zz", "for": "2026-12-17"}, [0], "2026-12-16", "") == "later"
+   and S.plan_when({}, {"id": "zz", "for": "2026-12-17"}, [0], "2026-12-17", "") == "today"
+   and 'if when == "later" and not closed:' in _src)
+
+# 2026-12-16: an open plan step is always the big button; review ends by answers, not minutes (#178).
+ok(178, "a review step ends by words answered (or none due), not minutes open; the dial keeps the first open plan step; "
+        "the report with a step waiting never closes the day",
+   "answered < n_want" in _src and "if keep and not any(b.get(\"plan\") for b in blocks):" in _src
+   and "if (!t.closed && !waiting) api(\"/api/day/mark\"" in _ix)
+
+# 2026-12-16: the dry café test's fixes (#179).
+_sc179 = S.scene_args({"situation": "s", "opening": "o", "repeat": 1, "vary": "point card", "per_run": 2,
+                       "goals": ["drink", {"goal": "hot", "says": ["ホット"], "ask": "ホットですか？"}, "pay"]})
+ok(179, "「Mで」 is an answer; a goal's says / ask; the varied run's surprise is its own goal; one question a line",
+   _sc179["goal_says"].get("hot") == ["ホット"] and _sc179["goal_ask"].get("hot", [""])[0] == "ホットですか？"
+   and any(g.startswith("surprise:") for g in _sc179["run_goals"][-1])
+   and "Your line asked" in _src and "nja + len(re.findall" in _src)
+
+# 2026-12-16: a ramble's loops and stock lines are not his speech (#180).
+_w180 = [{"w": "日本に", "s": 0, "e": 1}] + [{"w": "どいどい", "s": 1 + i, "e": 2 + i} for i in range(5)] + [{"w": "ど", "s": 7, "e": 7.2},
+         {"w": "食べる", "s": 8, "e": 9}, {"w": "ご視聴ありがとうございました", "s": 30, "e": 32}]
+_c180, _d180 = S.ramble_clean(_w180)
+ok(180, "a ramble's loop (and its crumbs) becomes one [loop] mark and no repairs; a stock line on silence is dropped",
+   [w["w"] for w in _c180][0] == "日本に" and _c180[1]["w"].startswith("[loop どい") and [w["w"] for w in _c180][2:] == ["食べる"]
+   and {x["kind"] for x in _d180} == {"loop", "stock"} and S.ramble_marked(_c180, [])[1] == [])
+
+# 2026-12-16: free Talk it out is a list he browses and adds to (#181).
+_b181 = S.ramble_browse({}, [{"ja": "テストの質問ですか。"}])
+ok(181, "free Talk it out: every prompt with its group and done count, his own under 自分の; Add more saves 'continues'",
+   all("group" in x and "done" in x for x in _b181["prompts"]) and _b181["prompts"][-1]["group"] == S.RAMBLE_MINE
+   and S.ramble_mine_edit({"ja": "", "dry": True}).get("error") and "continues: lastId || undefined" in _ix
+   and '"/api/talk/ramble/mine"' in _src)
+
+# 2026-12-16: clerk lines at full speed (#182).
+_a182 = S.clerk_args({"n": 3, "scenes": ["café"]})
+_i182 = S.clerk_items({}, _a182)
+ok(182, "the clerk tool: n lines from service_lines.json (scenes filter), judged on gist, a slower hearing only after a "
+        "first answer, the end shows counts only",
+   "clerk" in S.PLAN_TOOLS and len(_i182) <= 3 and all(x["scene"] == "café" for x in _i182)
+   and S.clerk_judge({"id": (_i182 or [{}])[0].get("id"), "idk": True}).get("verdict") == "missed"
+   and "if (id === \"clerk\") return dayClerk(b);" in _ix and "caught at full speed" in _ix)
+
+# 2026-12-16: plan knobs honoured and spread (#183).
+_s183 = S.scene_args({"situation": "s", "opening": "o", "repeat": 4, "goals": ["a", "b", "c", "d", "e"], "per_run": 3, "seed": "p|4"})
+_r183 = _s183["run_goals"]
+ok(183, "ear takes the plan's n; unheard clerk lines come a scene at a time; later scene runs raise the goals raised least, "
+        "never the previous run's set",
+   _r183[0] == ["a", "b", "c"] and set(_r183[1]) == {"a", "d", "e"} and all(set(x) != set(y) for x, y in zip(_r183, _r183[1:]))
+   and S.scene_args(_s183)["run_goals"] == _r183 and "(b.args || {}).n" in _ix and "one from each scene in turn, never heard first" in _src)
+
+# 2026-12-16: the low-power chip (#184).
+ok(184, "a plan's \"power\": \"low\" reaches Home and shows as a chip beside the aim and beside Next time",
+   '"power": str(pl.get("power") or "")[:10]' in _src and "🔋 low power" in _ix and "${pow}</div>" in _ix)
+
+# 2026-12-16: field reports (#185).
+ok(185, "field reports: record, a recording from elsewhere or typed; read in both languages in pieces; kept and in the return",
+   S.field_save({"typed": "x", "dry": True}).get("dry") is True and S.field_save({}).get("error") == "nothing to keep"
+   and S.FIELD_CHUNK <= 150 and "## His field reports" in _src and "async function freeField()" in _ix and 'id="halfField"' in _ix)
+
+# 2026-12-16: one-tap feedback (#186).
+_f186 = S.feedback_lines([{"at": "2026-12-17T10:00:00", "choice": "too hard", "said_en": "too fast", "title": "Clerk"}], named=True)
+ok(186, "every done screen asks how it was (four choices, one tap, an optional spoken note); rows go under their step in the return",
+   S.FEEDBACK_CHOICES == ("good", "too easy", "too hard", "boring") and S.feedback_save({"choice": "meh"}).get("error")
+   and S.feedback_save({"choice": "good", "dry": True}).get("dry") and "too hard · said: too fast" in _f186[0] and "Clerk" in _f186[0]
+   and "${fbHtml()}" in _ix and "feedback_lines([r for r in fb if" in _src)
+
+# 2026-12-16: outside time on the day's report (#187).
+ok(187, "the day's report has an optional outside-time line (minutes + what), kept per day and in the return",
+   S.outside_save({}).get("error") == "nothing to keep" and S.outside_save({"minutes": "40", "what": "anime", "dry": True})["row"]["minutes"] == 40
+   and "${outsideHtml(t.outside || {})}" in _ix and "## Japanese outside the tutor that day" in _src and "long silences read badly" in _ix)
+
+# 2026-12-16: tired: step down, don't stop (#188).
+ok(188, "a Tired button and voice word offer the low-power plan, easier, or as is; easier lasts the session; eased rows are kept apart",
+   S.tired_press({"action": "nap"}).get("error") and 'class="tiredBtn"' in _ix and "tiredPress(\"voice\")" in _ix
+   and "easeAudio = !!(today && today.eased)" in _ix and "eased=eased" in _src and "7 if eased else 5, 14 if eased else 24" in _src and 'evs = [e for e in evs if not e.get("eased")]' in _src
+   and S.km_state([{"at": "2026-12-17T10:00:00", "how": "heard", "ok": True, "eased": True}]) == ""
+   and "## Tired (his presses, and what he chose)" in _src and "tiredPickup()" in _ix and "first_at_once" in _ix)
+
+# 2026-12-16: the scene board (#189).
+_b189 = S.scene_board({})
+ok(189, "the scene board shows the ten Gate 1 scenes with their latest varied run; English is a labelled guess",
+   _b189["of"] == len(S.load_json(S.SCENE_BOARD, {})["scenes"]) and _b189["trip_ready"] >= 1
+   and S.scene_english({"turns": [{"him": {"ja": "えっと I don't know"}}]}) == 1 and S.scene_english({"turns": [{"him": {"ja": "OKです"}}]}) == 0
+   and S.scene_board_key({"situation": "コンビニで"}, S.load_json(S.SCENE_BOARD, {})["scenes"]) == "konbini"
+   and "async function freeBoard()" in _ix and 'id="halfBoard"' in _ix and 'board: sc.board || ""' in _ix)
+
+# 2026-12-16: finish the line, clips from his own show (#190).
+_show = S.media_default()  # the learner's show, if they have one: its first episode's 5th line
+_l1 = (S.ass_lines({}, _show, 1) or [{}] * 5)[4:5] if _show else []
+_l190 = S.line_items({}, {"show": _show, "items": [{"ep": 1, "start": x["start"], "end": x["end"], "target": "x"} for x in _l1 if x]
+                          + [{"ep": 99, "start": 1, "end": 2}]})
+ok(190, "a line step resolves caption lines from the learner's media folder, hides the target from the page, and judges like the net",
+   "line" in S.PLAN_TOOLS and (not _l190["items"] or set(_l190["items"][0]) == {"id", "ep", "note", "speaker", "dur"})
+   and any("no captions" in m for m in _l190["missing"]) and "async function dayLine(b)" in _ix and 'if (id === "line") return dayLine(b);' in _ix
+   and "def line_judge" in _src and "net_judge(" in _src[_src.index("def line_judge"):_src.index("def line_save")] and "**eased_tag(d)" in _src[_src.index("def line_save"):_src.index("def line_lines")])
+
+# 2026-12-17: the drive pack (#191).
+_dp = open(os.path.join(HERE, "tools", "drive_pack.py"), encoding="utf-8").read()
+ok(191, "the drive pack holds back lines a plan still tests (and lines with their words), takes speakers from the English track, and reads DRIVE NOTEs back",
+   "def held()" in _dp and "TARGETS.add(" in _dp and "any(t in x[\"text\"] for t in TARGETS)" in _dp and "is_held(x, H)" in _dp
+   and '"DRIVE NOTE"' in _dp and 'stream_tags=language' in _dp and "def furi(" in _dp)
+
+ok(192, "the drive pack also clears hand-written text and speaker labels of tested words, and pulls tracks whole",
+   "def clean(" in _dp and "script speaker" in _dp and ".part.ass" in _dp and "os.replace(part, fn)" in _dp)
+
+ok(193, "no show is written into the code; a short target needs his answer to start with it; a cut waits for the listener; the export's comments need a space",
+   'a.get("show") or media_default()' in _src and "S.media_default(D)" in _dp and "NAMES = {" not in _dp and "def media_default" in _src
+   and "heard.startswith(tk)" in _src and '"listener not ready"' in _src
+   and "(?<=\\s)" in open(os.path.join(HERE, "tools", "export_scrub.py"), encoding="utf-8").read())
 
 # ---- the ledger: how the patches pile up
 print()

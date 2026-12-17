@@ -16,6 +16,9 @@ import datetime as dt
 import difflib
 import hashlib
 import io
+import glob
+import shutil
+import wave
 import jaconv
 import json
 import logging
@@ -257,10 +260,14 @@ def split_sentences(text: str) -> list:
         buf = ""
         for i, ch in enumerate(line):
             buf += ch
-            if ch in END or (ch in CLOSE and buf.rstrip(CLOSE)[-1:] in tuple(END)):
+            # ――…―― marks a thought (picture books: ――これはおもしろい！――). The dashes come in pairs: with one open, a
+            # ―― after ！ closes it and stays with its sentence; with none open, a ―― starts the next one (2026-12-16)
+            dash_open = len(re.findall(r"―+", line[:i + 1])) % 2 == 1
+            closes_dash = ch == "―" and not dash_open and buf.rstrip("―")[-1:] in tuple(END) and buf.endswith("――")
+            if ch in END or closes_dash or (ch in CLOSE and buf.rstrip(CLOSE)[-1:] in tuple(END)):
                 nxt = line[i + 1] if i + 1 < len(line) else ""
-                if nxt and (nxt in CLOSE or nxt in END):
-                    continue  # 。」 / ！！ : end after the last of the run
+                if nxt and (nxt in CLOSE or nxt in END or (nxt == "―" and (dash_open or ch == "―"))):
+                    continue  # 。」 / ！！ / ！―― closing a thought : end after the last of the run
                 if ch in CLOSE and nxt and nxt in "とっ、，":
                     continue  # 「行く。」と言った : the quote is inside the sentence
                 out.append((para, buf.strip()))
@@ -1760,6 +1767,8 @@ def met_add(it: dict, ok: bool, first=None, text_id: str = "", sides: dict = Non
             row[k] = m[k]
     if m.get("used_ladder"):
         row["ladder"] = True
+    if m.get("eased"):  # #188
+        row["eased"] = True
     for k in ("ear", "sight", "say"):
         v = (sides or {}).get(k)
         if v is True or v is False:
@@ -1992,11 +2001,83 @@ def item_key(kind: str, ja: str) -> str:
     return ("g:" if kind == "grammar" else "w:") + (ja.strip().strip("〜~～ ") or ja.strip())
 
 
-def due_items(p: dict, limit=12) -> list:
+# ---------------------------------------------------------------- #171 the review's rules (Tutor chat, to_build 18, 12-16)
+# One count everywhere: due_items has no cap (it was 12 while 17 were due, so the top button hid the lag). Off the list
+# on meaning: a failed say-back keeps a word only as a say-back ("say_again"), asked on its own. Stuck words stay, in a
+# SLOW LANE (his correction, 12-16 evening: the hard words are "the ground"; "we shouldn't review my most frustrating
+# words every single day"): an item missed SLOW_AFTER times in a row with no unaided right, or carrying the Tutor chat's
+# "slow lane" note. A miss there sets a growing gap (SLOW_GAPS) instead of tomorrow; at most SLOW_PER_REVIEW of them are
+# due at once, placed among easier ones, and they start by sight (sentence and kanji first). A right answer puts the
+# item back in the normal lane (lane "normal" outranks the note). A short reading, or one another item shares, also
+# starts by sight (底 そこ by ear is "there").
+SLOW_AFTER = 3
+SLOW_GAPS = (2, 4, 7, 10, 14)
+SLOW_PER_REVIEW = 2
+
+
+def misses_in_a_row(it: dict) -> int:
+    """Meetings that did not end right, since the last unaided right one."""
+    n = 0
+    for m in reversed(it.get("met") or []):
+        if m.get("ok") and m.get("first", True):
+            break
+        if not m.get("ok"):
+            n += 1
+    return n
+
+
+def slow_lane(it: dict) -> bool:
+    if it.get("lane") in ("slow", "normal"):
+        return it["lane"] == "slow"
+    return any("slow lane" in str(n) for n in it.get("notes") or []) or misses_in_a_row(it) >= SLOW_AFTER
+
+
+def slow_lane_update(it: dict, ok: bool):
+    """After record(): a right answer -> normal lane; a miss in the slow lane -> the next gap, not tomorrow."""
+    if ok:
+        if slow_lane(it):
+            it["lane"] = "normal"
+            it.pop("slow_gap", None)
+        return
+    if not slow_lane(it):
+        return
+    prev = it.get("slow_gap")
+    gap = SLOW_GAPS[min(SLOW_GAPS.index(prev) + 1, len(SLOW_GAPS) - 1)] if prev in SLOW_GAPS else SLOW_GAPS[0]
+    it.update(lane="slow", slow_gap=gap, due=(today() + dt.timedelta(days=gap)).isoformat())
+
+
+def _plain_reading(v: dict) -> str:
+    r = hira(str(v.get("reading") or ""))
+    if not r and re.fullmatch(r"[\u3040-\u30ffー]+", str(v.get("ja") or "")):
+        r = hira(v["ja"])
+    return r
+
+
+def due_items(p: dict, limit=None, d: dict = None) -> list:
     t = today().isoformat()
-    items = [dict(v, key=k) for k, v in p["items"].items() if v["wrong"] and v["due"] and v["due"] <= t]
-    items.sort(key=lambda v: (v["due"], -v["wrong"], v["streak"]))
-    return items[:limit]
+    sounds = collections.Counter(_plain_reading(v) for v in p["items"].values())
+    plain, slow = [], []
+    for k, v in p["items"].items():
+        if not v.get("wrong"):
+            continue
+        if v.get("due") and v["due"] <= t:
+            mode = "meaning"
+        elif v.get("say_again") and v["say_again"] <= t:
+            mode = "say"
+        else:
+            continue
+        r = _plain_reading(v)
+        lane = "slow" if mode == "meaning" and slow_lane(v) else "normal"
+        row = dict(v, key=k, mode=mode, lane=lane, sight_first=lane == "slow" or (bool(r) and (len(r) <= 2 or sounds[r] > 1)))
+        (slow if lane == "slow" else plain).append(row)
+    key = lambda v: (v["mode"] == "say", v["due"] if v["mode"] == "meaning" else v["say_again"], -v["wrong"], v["streak"])
+    plain.sort(key=key)
+    slow.sort(key=lambda v: v["due"])
+    slow = slow[:SLOW_PER_REVIEW]  # the rest stay due for another day
+    items = list(plain)
+    for n, v in enumerate(slow):  # among the easier ones: a third and two thirds of the way in
+        items.insert(min(len(items), (n + 1) * len(items) // (len(slow) + 1) + n), v)
+    return items if limit is None else items[:limit]
 
 
 def weak_items(p: dict, limit=15) -> list:
@@ -2018,6 +2099,54 @@ def history_brief(p: dict) -> str:
     if recent:
         lines.append("Recent texts: " + "; ".join(f"{t['title']} ({t.get('sessions', 0)} sessions)" for t in recent))
     return "\n".join(lines)
+
+
+BOOKS = os.path.join(DATA, "books")  # picture books on their pages (tools/build_book.py); git-ignored
+
+
+def book_view(tid: str):
+    """A book's pages and regions, with its library text's sentences (ja, en) and recording."""
+    if not re.fullmatch(r"[\w-]+", tid or ""):
+        return None
+    book = load_json(os.path.join(BOOKS, tid, "book.json"), None)
+    doc = load_json(text_path(tid), None)
+    if not book or not doc:
+        return None
+    book["sentences"] = [{"ja": x.get("ja", ""), "en": x.get("en", "")} for x in doc.get("sentences") or []]
+    book["audio"] = doc.get("audio") and {k: doc["audio"][k] for k in ("file", "times") if k in doc["audio"]}
+    return book
+
+
+_BOOK_BANK = None
+
+
+def book_look(d: dict) -> dict:
+    """A word looked up on a book page: kept per learner in book_log.jsonl, joined to the word bank (as
+    tools/text_index.py joins words) so the later checks can find it by item."""
+    global _BOOK_BANK
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "kind": "look", "text": str(d.get("text_id", ""))[:40],
+           "page": d.get("page"), "sentence": d.get("sentence"), "ja": str(d.get("ja", ""))[:40],
+           "lemma": str(d.get("lemma", ""))[:40], "reading": str(d.get("reading", ""))[:40], "item": None}
+    try:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        tools = os.path.join(HERE, "tools")
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        import text_index as TI
+        if _BOOK_BANK is None:
+            _BOOK_BANK = TI.Bank("ja")
+        w, how = _BOOK_BANK.join(row["lemma"] or row["ja"], TI.hira(row["reading"]), TI.CONTENT.get(str(d.get("pos", "")), "other"))
+        row["item"], row["joined"] = (w["id"] if w else None), how
+    except Exception as e:  # the lookup is still kept without its item
+        row["join_error"] = str(e)[:120]
+    if d.get("dry") or _ctx.sim:
+        return {"ok": True, "dry": True, "row": row}
+    path = os.path.join(LEARNERS, *learner(d), "book_log.jsonl")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return {"ok": True, "item": row["item"]}
 
 
 def text_path(tid):
@@ -5334,6 +5463,8 @@ def sim_runs(d: dict) -> dict:
 
 def log_events(d: dict) -> dict:
     """Events the page scores itself: shadowing, reading checks, review self-ratings."""
+    if eased_on(d):  # #188: kept apart from normal rows in every measure
+        d["events"] = [dict(e, eased=True) for e in d.get("events", []) if isinstance(e, dict)]
     ledger_add(d, d.get("events", []))  # the record over time: every event, as sent
     with lock:
         p = progress()
@@ -5350,6 +5481,20 @@ def log_events(d: dict) -> dict:
                     side_update(it, e.get("sides") or {})
                     ladder_update(it, bool(e.get("ok")), bool(e.get("unaided", e.get("ok"))), bool(e.get("used_ladder")),
                                   str(e.get("ladder") or ""))
+                    sd = e.get("sides") or {}
+                    if e.get("via") == "review" and sd.get("say") is False:  # #171: back as a say-back only
+                        it["say_again"] = (today() + dt.timedelta(days=1)).isoformat()
+                    elif sd.get("say") is True:
+                        it.pop("say_again", None)
+                    slow_lane_update(it, bool(e.get("ok")))  # #171
+            elif e.get("kind") == "say_back":  # #171: the review's say-only turn; the meaning is not asked, so not scheduled
+                it = p["items"].get(str(e.get("key") or ""))
+                if it is not None and isinstance(e.get("ok"), bool):
+                    side_update(it, {"say": e["ok"]})
+                    if e["ok"]:
+                        it.pop("say_again", None)
+                    else:
+                        it["say_again"] = (today() + dt.timedelta(days=1)).isoformat()
             elif e.get("kind") == "heard" and isinstance(e.get("sentence"), int) and d.get("text_id"):
                 hdoc = load_json(text_path(d["text_id"]), None)
                 for w in sentence_items(p, hdoc, e["sentence"]) if hdoc else []:
@@ -5440,6 +5585,7 @@ def text_info(tid: str) -> dict:
     m = _VERSION.match(title)
     info = {"title": title, "n": len(doc.get("sentences", [])), "created": doc.get("created", ""),
             "note": doc.get("note", ""), "audio": bool(doc.get("audio")),
+            "book": os.path.isfile(os.path.join(BOOKS, tid, "book.json")),
             "work": m.group(1) if m else title, "version": m.group(2) if m else ""}
     _TEXT_INFO[tid] = (mt, info)
     return info
@@ -5777,6 +5923,7 @@ def drill_save(d: dict) -> dict:
     os.makedirs(os.path.dirname(fn), exist_ok=True)
     run = {"at": dt.datetime.now().isoformat(timespec="seconds"), "drill": str(d.get("drill", ""))[:60],
            "mode": d.get("mode") if d.get("mode") in ("say", "repeat") else "hear", "seconds": int(d.get("seconds") or 0), "model": MODEL, "rows": rows}
+    run.update(eased_tag(d))  # #188
     with lock:
         with open(fn, "a", encoding="utf-8") as f:
             f.write(json.dumps(run, ensure_ascii=False) + chr(10))
@@ -5984,15 +6131,15 @@ def knowledge_map(d: dict = None) -> dict:
     user, lang = learner(d)
     base = os.path.join(LEARNERS, user, lang)
     km = {}
-    def add(word, side, at, how, ok):
+    def add(word, side, at, how, ok, eased=False):
         if not word:
             return
         k = _km_lemma(word)
         it = km.setdefault(k, {"ja": k, "hear": [], "say": []})
-        it[side].append({"at": str(at)[:19], "how": how, "ok": bool(ok)})
+        it[side].append({"at": str(at)[:19], "how": how, "ok": bool(ok), **({"eased": True} if eased else {})})
     for w in words_view().get("words", []):  # lessons and reviews: meaning from Japanese = hearing side
         for m in w.get("met", []):
-            add(w.get("ja", ""), "hear", m.get("at", ""), "heard", m.get("ok"))
+            add(w.get("ja", ""), "hear", m.get("at", ""), "heard", m.get("ok"), m.get("eased"))
     cards = {}
     for dr in drill_bank(lang):
         for i, c in enumerate(dr.get("cards", [])):
@@ -6011,7 +6158,8 @@ def knowledge_map(d: dict = None) -> dict:
                 add(pc.get("lemma") or pc["s"], "hear", res.get("started", ""), "circled", False)
         for r in ((res.get("steps") or {}).get("spot") or {}).get("data") or []:
             if r.get("got") in ("right", "wrong", "dk"):
-                add(r.get("piece", ""), "hear", res.get("started", ""), "spot check", r.get("got") == "right" and not r.get("guessed"))
+                add(r.get("piece", ""), "hear", res.get("started", ""), "spot check", r.get("got") == "right" and not r.get("guessed"),
+                    ((res.get("steps") or {}).get("spot") or {}).get("eased"))
     fn = os.path.join(base, "drills.jsonl")
     if os.path.exists(fn):
         for line in open(fn, encoding="utf-8"):
@@ -6024,18 +6172,18 @@ def knowledge_map(d: dict = None) -> dict:
                 v = row.get("mine") or row.get("verdict")
                 if v in ("shown", "unjudged"):
                     if mode == "say" and row.get("step") == "new" and row.get("score", 0) >= 80:
-                        add(cards.get(row["item"], ""), "say", r["at"], "said back", True)
+                        add(cards.get(row["item"], ""), "say", r["at"], "said back", True, r.get("eased"))
                     continue
                 if mode == "hear":
                     for w in cards.get("_items", {}).get(row["item"], []):
-                        add(w, "hear", r["at"], "in a heard sentence", v == "got")
+                        add(w, "hear", r["at"], "in a heard sentence", v == "got", r.get("eased"))
                 elif mode == "say":
                     w = cards.get(row["item"]) or ""
-                    add(w, "say", r["at"], "said when asked", v == "got")
+                    add(w, "say", r["at"], "said when asked", v == "got", r.get("eased"))
     for r in ear_rows(d):
         if r.get("q") and r.get("ja"):
             how = {"idk": "question: did not know"}.get(r.get("ans"), "question: understood" if r.get("right") else "question: missed")
-            add(r["ja"], "hear", r["at"], how, bool(r.get("right")))
+            add(r["ja"], "hear", r["at"], how, bool(r.get("right")), r.get("eased"))
     fn = os.path.join(base, "talk", "talk.jsonl")
     if os.path.exists(fn):
         for line in open(fn, encoding="utf-8"):
@@ -6045,16 +6193,18 @@ def knowledge_map(d: dict = None) -> dict:
                 continue
             for rd in r.get("rounds", []):
                 for w in rd.get("used", []):
-                    add(w, "say", r["at"], "said freely", True)
+                    add(w, "say", r["at"], "said freely", True, r.get("eased"))
             for row in r.get("drill", []):
-                add(row.get("fill", ""), "say", r["at"], "said when asked", row.get("ok") and not row.get("hint"))
+                add(row.get("fill", ""), "say", r["at"], "said when asked", row.get("ok") and not row.get("hint"), r.get("eased"))
     _km_cache.update(t=time.time(), v=km)
     return km
 
 
 def km_state(evs: list) -> str:
     """solid: good evidence worth >= 0.5 on two different days, last try not a miss. growing: any good evidence.
-    shaky: the last try missed. Light touches (said back, in a heard sentence) count toward growing only."""
+    shaky: the last try missed. Light touches (said back, in a heard sentence) count toward growing only.
+    #188: evidence made while "easier" was on is kept apart: it never moves a word's state."""
+    evs = [e for e in evs if not e.get("eased")]
     if not evs:
         return ""
     evs = sorted(evs, key=lambda e: e["at"])
@@ -6112,7 +6262,7 @@ def progress_view(d: dict = None) -> dict:
     hobby = [c["ja"] for dr in hd for c in dr.get("cards", [])]
     hobby += [h["ja"] for p in talk_bank().get("prompts", []) for h in p.get("help", []) if not h["ja"].startswith("〜")] if hd else []
     texts = [w.get("ja", "") for w in words_view().get("words", [])]
-    rings = [ring("core", "Everyday Japanese", core_words(1000), "the 1,000 words in the most example sentences"),
+    rings = [ring("core", "Most frequent words", core_words(1000), "the 1,000 most frequent: how useful a word is, not how easy"),
              ring("hobby", "Your hobbies", hobby, ", ".join(dr.get("title", dr["id"]) for dr in hd).lower() or "none chosen yet"),
              ring("texts", "Your texts", texts, "words from what you have read")]
     # when each word first reached growing / solid, by day
@@ -6333,7 +6483,7 @@ def ear_save(d: dict) -> dict:
                 f.write(json.dumps({"at": at, "q": str(r["q"])[:8], "ja": str(r.get("target", ""))[:20], "band": int(r.get("band", -1)),
                                     "rank": int(r.get("rank") or 0), "ans": ans, "right": bool(r.get("right")) and ans != "idk",
                                     "replays": int(r.get("replays") or 0), "ms": int(r.get("ms") or 0),
-                                    "flipped": bool(r.get("flipped")), "guessed": bool(r.get("guessed"))}, ensure_ascii=False) + chr(10))
+                                    "flipped": bool(r.get("flipped")), "guessed": bool(r.get("guessed")), **eased_tag(d)}, ensure_ascii=False) + chr(10))
     _km_cache["v"] = None
     return {"ok": True, "saved": True}
 
@@ -6401,6 +6551,7 @@ def quick_unknown(q: dict, known: set, common: int = QUICK_COMMON_MIN) -> list:
 def quick_level(rows: list) -> int:
     """His level: 1, and one more for each level where 5 of his last 6 answers were right."""
     lv = 1
+    rows = [r for r in rows if not r.get("eased")]  # #188: eased answers (level 1 only) never move the level
     while lv < 3:
         xs = [r for r in rows if r.get("level") == lv and (r.get("right") or not r.get("unknown"))][-6:]  # #147
         if len(xs) >= 6 and sum(1 for r in xs if r.get("right")) >= 5:
@@ -6418,7 +6569,7 @@ def quick_plan(d: dict = None, n: int = 12) -> dict:
         r = last.get(q["id"])
         return not r or (not r.get("right") and (now - dt.datetime.fromisoformat(r["at"])).days >= 3)
     known, common = km_known(d), quick_common_rank(d)
-    lv = quick_level(rows)
+    lv = 1 if eased_on(d or {}) else quick_level(rows)  # #188: tired = level 1 only
     pool = [q for q in syntax_questions() if due(q) and q.get("level", 1) <= lv and not quick_unknown(q, known, common)]
     random.shuffle(pool)
     mix = QUICK_MIX[lv]
@@ -6478,7 +6629,7 @@ def quick_save(d: dict) -> dict:
                 f.write(json.dumps({"at": at, "kind": "syntax", "q": str(r["q"])[:8], "point": str(r.get("point") or "")[:80],
                                     "level": int(r.get("level") or 1), "ans": ans, "right": bool(r.get("right")) and ans != "idk",
                                     "replays": int(r.get("replays") or 0), "ms": int(r.get("ms") or 0),
-                                    "flipped": bool(r.get("flipped")), "guessed": bool(r.get("guessed")),
+                                    "flipped": bool(r.get("flipped")), "guessed": bool(r.get("guessed")), **eased_tag(d),
                                     **({"unknown": unk} if (unk := quick_unk(r)) else {})}, ensure_ascii=False) + chr(10))
         unk = [(w, r) for r in rows for w in quick_unk(r)]
         if unk and learner(d)[0] == "main":  # review and the knowledge map are his (progress.json)
@@ -6572,12 +6723,15 @@ def days_rows(d: dict = None) -> list:
 def day_mark(d: dict) -> dict:
     """The page tells when a block of the day starts and ends: {block, phase: start|end, minutes, used, stopped}; a block
     that is a step of a session plan also carries {plan, step} (#117)."""
+    if d.get("block") == "close" and eased_state(d):  # #188: the day closes, "easier" ends with it
+        save_json(eased_file(d), {})
     row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "day": day_of(), "block": str(d.get("block", ""))[:20],
            "phase": "end" if d.get("phase") == "end" else "start", "minutes": round(float(d.get("minutes") or 0), 1)}
     if d.get("used"):
         row["used"] = [str(x)[:80] for x in d["used"]][:24]
     if d.get("seed"):
         row["seed"] = str(d["seed"])[:30]
+    row.update(eased_tag(d))  # #188
     if isinstance(d.get("results"), list):  # #98: what he said to each warm-up sentence, kept (it was thrown away)
         row["results"] = [{"ja": str(x.get("ja", ""))[:80], "said": str(x.get("said", ""))[:120], "score": int(x.get("score") or 0),
                            # #103: which words did not come back (hearing) and which came back with sounds off (saying)
@@ -6600,7 +6754,7 @@ def day_mark(d: dict) -> dict:
     return {"ok": True, "saved": True}
 
 
-def warm_pick(d: dict = None, n: int = WARM_N) -> list:
+def warm_pick(d: dict = None, n: int = WARM_N, eased: bool = False) -> list:
     """Corpus sentences made only of words he knows (any direction), not used in an earlier warm-up; the ones that touch
     the most different known words first, so each sentence reviews as much as it can."""
     c = _kanji_db()
@@ -6612,7 +6766,8 @@ def warm_pick(d: dict = None, n: int = WARM_N) -> list:
     for w in kn:
         if KM_FUNC.fullmatch(w):
             continue
-        for sid, ja, en in c.execute("SELECT s.id, s.ja, s.en FROM sw JOIN sent s ON s.id=sw.id WHERE sw.word=? AND length(s.ja) BETWEEN 5 AND 24 LIMIT 300", (w,)):
+        for sid, ja, en in c.execute("SELECT s.id, s.ja, s.en FROM sw JOIN sent s ON s.id=sw.id WHERE sw.word=? AND length(s.ja) BETWEEN ? AND ? LIMIT 300",
+                                     (w, 7 if eased else 5, 14 if eased else 24)):  # #188: tired = 7-14 characters (the Tutor chat: 5 is too thin to say)
             if sid in cand or ja in used:
                 continue
             hw = [h for (h,) in c.execute("SELECT word FROM sw WHERE id=?", (sid,))]
@@ -6620,6 +6775,8 @@ def warm_pick(d: dict = None, n: int = WARM_N) -> list:
                 continue
             cand[sid] = {"ja": ja, "en": en, "touches": sorted({h for h in hw if h in kn})}
     out = sorted(cand.values(), key=lambda x: (-len(x["touches"]), len(x["ja"])))
+    if eased:  # #188: random order (seeded by the day, so a reload keeps the same lines)
+        random.Random(day_of()).shuffle(out)
     seen, pick = set(), []
     for x in out:  # spread: a sentence whose known words are all already touched today goes to the back
         if set(x["touches"]) - seen or len(pick) < 2:
@@ -6919,6 +7076,7 @@ def pack_save(d: dict) -> dict:
         return {"ok": False, "error": "no such package"}
     dry = bool(d.get("dry")) or sim_run()
     fn = _pack_result_path(d, pid, dry)
+    fresh = {}
     with lock:
         res = load_json(fn, {}) or {}
         now = dt.datetime.now().isoformat(timespec="seconds")
@@ -6933,10 +7091,17 @@ def pack_save(d: dict) -> dict:
             res.setdefault("remarks", []).append({"at": now, "during": str(d.get("during", ""))[:40],
                                                   "text": str(d.get("text", ""))[:400]})
         elif step:
-            res.setdefault("steps", {})[step] = {"at": now, "data": d.get("data")}
+            before = pack_marks(pk, res) if step == "circle" else {}
+            res.setdefault("steps", {})[step] = {"at": now, "data": d.get("data"), **eased_tag(d)}
+            if step == "circle":
+                fresh = {k: v for k, v in pack_marks(pk, res).items() if k not in before}
         save_json(fn, res)
         with open(fn.replace(".result.json", ".return.md"), "w", encoding="utf-8") as f:
             f.write(pack_return(pk, res, dry))
+    if fresh and not dry:  # #171: a circled word becomes a review item, with its sentence (it fed nothing before)
+        ev = pack_marked_events(pk, fresh)
+        if ev:
+            log_events({**d, "text_id": pk["text_id"], "events": ev})
     if step == "finish" and not dry:  # the lesson goes on after these parts: their gist is done (in the chat)
         ends = [int(str(g.get("part", "0-0")).split("-")[1]) for g in pk.get("gists", []) if "-" in str(g.get("part", ""))]
         if ends:
@@ -6993,6 +7158,37 @@ def pack_since(pk: dict, res: dict, marks: dict, secs: dict) -> list:
     if pace:
         L.append(f"- time per line, then → now: {' · '.join(pace)}")
     return L + [""]
+
+
+CIRCLE_SKIP_POS = ("助詞", "助動詞", "記号", "補助記号", "接尾辞", "接頭辞")
+
+
+def pack_marked_events(pk: dict, marks: dict) -> list:
+    """#171: marked pieces -> review items ("dk" don't know and "ns" not sure alike): content words only, a verb or
+    adjective by its dictionary form, the meaning the first dictionary sense, via "circle" with the mark kept."""
+    S = {s["i"]: s for s in pk.get("sentences") or []}
+    seen, ev = set(), []
+    for (i, j), m in sorted(marks.items()):
+        pcs = (S.get(i) or {}).get("pieces") or []
+        if j < 0 or j >= len(pcs):
+            continue
+        pc = pcs[j]
+        if pc.get("pos") in CIRCLE_SKIP_POS or not pc.get("s"):
+            continue
+        lem = str(pc.get("lemma") or "")
+        ja = lem if lem and pc.get("pos") in ("動詞", "形容詞") else pc["s"]
+        if ja in seen:
+            continue
+        seen.add(ja)
+        rd = str(pc.get("r") or "")
+        if ja != pc["s"]:
+            rd = "".join(_token_reading(w) for w in TAGGER(ja)) if TAGGER else ""
+        gl = str(pc.get("en") or "")
+        gl = gl.split(":", 1)[1] if ":" in gl else gl
+        gl = re.sub(r"^\s*1\)\s*", "", gl.split("|")[0]).strip()
+        ev.append({"kind": "word", "ja": ja, "reading": rd, "en": gl[:80], "ok": False, "unaided": False, "via": "circle",
+                   "mark": m, "sentence": i})
+    return ev
 
 
 def pack_marks(pk: dict, res: dict) -> dict:
@@ -7113,7 +7309,9 @@ def pack_return(pk: dict, res: dict, dry: bool = False) -> str:
 # notes/plan_format.md. Dry runs (?dry=1) mark plans/<id>.dry.result.json and never the record.
 PLAN_TOOLS = {"warm": ("Hear & say", 4), "ear": ("Quick questions", 3), "pack": ("Story", 15), "talk": ("Talk", 5),
               "review": ("Review", 6), "lesson": ("Lesson", 15), "check": ("Where am I?", 12), "recall": ("Say it from the English", 8),
-              "net": ("The net: which words are close", 10), "chat": ("With Claude, in the chat", 15)}
+              "net": ("The net: which words are close", 10), "chat": ("With Claude, in the chat", 15),
+              "clerk": ("Clerk lines at full speed", 6),
+              "line": ("Finish the line", 8)}
 
 
 def plans_dir(d: dict = None) -> str:
@@ -7132,8 +7330,464 @@ def plan_load(d: dict, pid: str):
     return pl
 
 
+def plan_done_today(d: dict, dry: bool, day: str, pl, done_steps: list) -> dict:
+    """#171 / request 10: the done chips of the plan steps that ended today, by their own titles, from every plan file:
+    the played plan is finished and no longer active, and the next one (already written) has none ended yet (12-16:
+    with 16c written, the closed day showed ✓ Story · ✓ Review again)."""
+    rows, tools = [], set()
+    base = plans_dir(d)
+    for f in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        if not f.endswith(".plan.json"):
+            continue
+        q = plan_load(d, f[:-len(".plan.json")])
+        res = (load_json(_plan_result_path(d, q["id"], dry), {}) or {}) if q and q.get("steps") else {}
+        for k, v in (res.get("steps") or {}).items():
+            if v.get("end") and day_of(v["end"]) == day and k.isdigit() and int(k) < len(q["steps"]):
+                s = q["steps"][int(k)]
+                rows.append((v["end"], s.get("title") or PLAN_TOOLS.get(s.get("tool"), ("",))[0]))
+                tools.add(s.get("tool"))
+    return {"done_steps": [t for _, t in sorted(rows)], "plan_tools": sorted(t for t in tools if t)}
+
+
+# ---------------------------------------------------------------- tired: step down, don't stop (#188, to_build 25 A)
+# His words 12-16: "…". A Tired button
+# on every step (and 疲れた / "tired" by voice) logs the press and offers: the day's low-power plan (power: low) if one
+# is waiting, or the same work easier, or as is. Easier (the Tutor chat, 12-16) = higher success and nothing new, never
+# a changed measurement; it lasts the rest of the session (until the day closes or "back to normal"). Rows made while
+# it is on carry eased: true. The paused plan never comes back by itself: Home offers "Pick up" as a small button.
+def eased_file(d: dict) -> str:
+    dry = bool((d or {}).get("dry")) or bool(sim_run())
+    return os.path.join(LEARNERS, *learner(d), "eased.dry.json" if dry else "eased.json")
+
+
+def eased_state(d: dict) -> dict:
+    s = load_json(eased_file(d), {}) or {}
+    return s if s.get("day") == day_of() else {}
+
+
+def eased_on(d: dict) -> bool:
+    return bool(eased_state(d).get("on"))
+
+
+def eased_tag(d: dict) -> dict:
+    return {"eased": True} if eased_on(d) else {}
+
+
+def tired_press(d: dict) -> dict:
+    """d: action (press / low / easier / asis / normal / pickup), by (button / voice), plan, step, block, title."""
+    act = str(d.get("action") or "press")
+    if act not in ("press", "low", "easier", "asis", "normal", "pickup"):
+        return {"error": "unknown action"}
+    dry = bool(d.get("dry")) or bool(sim_run())
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "day": day_of(), "action": act,
+           "by": str(d.get("by") or "button")[:10], "plan": str(d.get("plan") or ""),
+           "step": int(d["step"]) if str(d.get("step", "")).isdigit() else None,
+           "block": str(d.get("block") or "")[:20], "title": str(d.get("title") or "")[:100], "where": str(d.get("where") or "")[:40]}
+    fn = os.path.join(LEARNERS, *learner(d), "tired.dry.jsonl" if dry else "tired.jsonl")
+    s = eased_state(d)
+    if act in ("low", "easier"):
+        s = {**s, "day": day_of(), "on": True, "since": s.get("since") or row["at"]}
+        if act == "low" and row["plan"]:
+            s["paused"] = row["plan"]
+    elif act == "normal":
+        s = {**s, "day": day_of(), "on": False}
+    elif act == "pickup":
+        s = {**s, "day": day_of()}
+        s.pop("paused", None)
+    with lock:
+        with open(fn, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        if act not in ("press", "asis"):
+            save_json(eased_file(d), s)
+    return {"ok": True, "eased": bool(s.get("on")), "paused": s.get("paused"), "dry": dry}
+
+
+def tired_rows(d: dict, dry: bool = False) -> list:
+    return _jsonl(os.path.join(LEARNERS, *learner(d), "tired.dry.jsonl" if dry else "tired.jsonl"))
+
+
+def eased_windows(d: dict, dry: bool = False) -> list:
+    """[(from, to)] when easier was on: from easier/low to back-to-normal or the day's end."""
+    out, on = [], None
+    for r in tired_rows(d, dry):
+        if on and r.get("day") != on[:10] and r.get("day"):
+            out.append((on, on[:10] + "T23:59:59"))
+            on = None
+        if r.get("action") in ("easier", "low") and not on:
+            on = r["at"]
+        elif r.get("action") == "normal" and on:
+            out.append((on, r["at"]))
+            on = None
+    if on:
+        out.append((on, on[:10] + "T23:59:59"))
+    return out
+
+
+def tired_lines(rows: list) -> list:
+    WHAT = {"press": "pressed Tired", "low": "went to the low-power block", "easier": "chose: keep going, easier",
+            "asis": "chose: keep going as is", "normal": "pressed: back to normal", "pickup": "picked the paused plan back up"}
+    return [f"- {r['at'][11:16]} {WHAT.get(r.get('action'), r.get('action'))}"
+            f"{' (by voice)' if r.get('by') == 'voice' else ''}"
+            f"{' · in: ' + (r.get('title') or r.get('block')) if r.get('action') == 'press' and (r.get('title') or r.get('block')) else ''}"
+            f"{' · plan ' + r['plan'] + ' step ' + str(r['step'] + 1) if r.get('action') == 'press' and r.get('plan') and r.get('step') is not None else ''}"
+            for r in rows]
+
+
+def low_plan(d: dict, dry: bool, exclude: str = ""):
+    """The day's low-power plan with steps left: (plan, result, left) or None."""
+    for pl, res, left in plans_open(d, dry):
+        if pl.get("power") == "low" and pl["id"] != exclude and plan_when(d, pl, left, day_of(), "") == "today":
+            return pl, res, left
+    return None
+
+
+def plans_open(d: dict, dry: bool) -> list:
+    out, base = [], plans_dir(d)
+    if not os.path.isdir(base):
+        return out
+    for f in sorted(os.listdir(base)):
+        if not f.endswith(".plan.json"):
+            continue
+        pl = plan_load(d, f[:-len(".plan.json")])
+        if not pl or not pl.get("steps") or pl.get("retired"):
+            continue
+        res = load_json(_plan_result_path(d, pl["id"], dry), {}) or {}
+        if res.get("finished"):
+            continue
+        ended = {k for k, v in (res.get("steps") or {}).items() if v.get("end")}
+        left = [i for i, s in enumerate(pl["steps"]) if str(i) not in ended and s.get("tool") in PLAN_TOOLS]
+        if left:
+            out.append((pl, res, left))
+    return out
+
+
+# ---------------------------------------------------------------- his own media: clips and "finish the line" (#190)
+# to_build 26 (the Tutor chat): recall cued by a show the learner knows well. A show lives in the
+# learner's media/<show>/ folder: media.json (title, video path pattern with {ep}, subtitle pattern, audio language)
+# and its Japanese .ass files. A clip is a caption line's audio, cut from his own file by its times (ffmpeg, local, no
+# download) and cached in media/<show>/clips/. The step plays the clip up to a cut, he says what comes next, the net's
+# judge reads it, then the rest plays and the line shows. The target and the line reach the page only after he answers.
+LINE_PAD = 0.1   # seconds of audio kept before a caption's start (captions can lead the voice slightly)
+LINE_TAIL = 0.35  # and after its end
+_LINE_ITEMS = {}  # id -> resolved item (filled when Today builds a line step)
+
+
+def media_dir(d: dict, show: str) -> str:
+    return os.path.join(LEARNERS, *learner(d), "media", re.sub(r"[^\w-]", "", show or "")[:40])
+
+
+def media_cfg(d: dict, show: str) -> dict:
+    return load_json(os.path.join(media_dir(d, show), "media.json"), {}) or {}
+
+
+def media_default(d: dict = None) -> str:
+    """The learner's show when a plan names none: the only folder in media/ with a media.json, else ""."""
+    base = os.path.join(LEARNERS, *learner(d), "media")
+    shows = sorted(f for f in os.listdir(base) if os.path.isfile(os.path.join(base, f, "media.json"))) if os.path.isdir(base) else []
+    return shows[0] if len(shows) == 1 else ""
+
+
+def ffmpeg_bin(name: str = "ffmpeg") -> str:
+    p = shutil.which(name)
+    if p:
+        return p
+    for base in (os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links"), os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages")):
+        hits = sorted(glob.glob(os.path.join(base, "**", name + ".exe"), recursive=True))
+        if hits:
+            return hits[0]
+    return ""
+
+
+def _ass_t(s: str) -> float:
+    h, m, sec = str(s).strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + float(sec)
+
+
+def ass_lines(d: dict, show: str, ep: int) -> list:
+    """The Default-style caption lines of one episode: [{i, start, end, text, speaker, cont}] (NFKC; tags and line
+    breaks dropped; a speaker name in （） at the start is split off; ➡ at the end = the line continues)."""
+    cfg = media_cfg(d, show)
+    fn = os.path.join(media_dir(d, show), (cfg.get("subs") or "ep{ep:02d}.jp.ass").format(ep=int(ep)))
+    out = []
+    if not os.path.isfile(fn):
+        return out
+    for ln in open(fn, encoding="utf-8-sig", errors="replace"):
+        if not ln.startswith("Dialogue:"):
+            continue
+        f = ln[len("Dialogue:"):].split(",", 9)
+        if len(f) < 10 or f[3].strip() != "Default":
+            continue
+        t = unicodedata.normalize("NFKC", re.sub(r"\{[^}]*\}", "", f[9]).replace("\\N", "").replace("\\n", "").strip())
+        m = re.match(r"^[(（]([^)）]{1,12})[)）]\s*", t)
+        sp = m.group(1) if m else ""
+        t = t[m.end():] if m else t
+        cont = t.endswith("➡")
+        t = t.rstrip("➡ ").strip()
+        if not t:
+            continue
+        s0, e0 = round(_ass_t(f[1]), 2), round(_ass_t(f[2]), 2)
+        prev = out[-1] if out else None
+        if prev and prev["start"] == s0 and prev["end"] == e0 and not sp and not prev["cont"]:
+            prev["text"] += t  # two rows of one caption (top, then bottom): one line; a row naming a speaker is a new line
+            prev["cont"] = cont
+            continue
+        out.append({"i": len(out), "start": s0, "end": e0, "text": t, "speaker": sp, "cont": cont})
+    return out
+
+
+def _secs(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip()
+    return _ass_t(s) if ":" in s else float(s)
+
+
+def line_kana(t: str) -> str:
+    if not TAGGER:
+        return hira(t)
+    return "".join(hira(getattr(w.feature, "kana", "") or "") if getattr(w.feature, "kana", "") not in ("", "*") else hira(w.surface) for w in TAGGER(t))
+
+
+def line_resolve(d: dict, show: str, it: dict) -> dict:
+    """A plan item {ep, start, end, cut, target, note, find} -> the clip's line(s), target, where the cut falls."""
+    ep = int(it.get("ep") or 0)
+    L = ass_lines(d, show, ep)
+    if not L:
+        return {"error": f"ep {ep}: no captions"}
+    s, e = _secs(it.get("start")), _secs(it.get("end"))
+    if s is None and it.get("find"):  # a piece of the line's text instead of its times
+        hit = next((x for x in L if str(it["find"]) in x["text"]), None)
+        if hit:
+            s, e = hit["start"], hit["end"]
+    if s is None:
+        return {"error": f"ep {ep}: no line found"}
+    if e is None or e <= s:
+        e = next((x["end"] for x in L if abs(x["start"] - s) < 0.05), s + 4)
+    lines = [x for x in L if x["start"] < e - 0.05 and x["end"] > s + 0.05]
+    pick = str(it.get("target") or it.get("find") or "").strip()
+    if len(lines) > 1 and pick and any(pick in x["text"] for x in lines):  # two speakers at once: the one with the target
+        lines = [x for x in lines if pick in x["text"]][:1]
+    while lines and lines[-1]["cont"]:  # a line that goes on (➡): take the next one too
+        nxt = next((x for x in L if x["i"] == lines[-1]["i"] + 1), None)
+        if not nxt or nxt in lines:
+            break
+        lines.append(nxt)
+        e = max(e, nxt["end"])
+    text = "".join(x["text"] for x in lines)
+    target = str(it.get("target") or "").strip()
+    cut = it.get("cut")
+    before = cut if isinstance(cut, str) and not re.fullmatch(r"[\d.]+", cut) else (text[:text.find(target)] if target and target in text else "")
+    item = {"show": show, "ep": ep, "start": round(s, 2), "end": round(e, 2), "text": text, "target": target,
+            "kana": str(it.get("kana") or "") or line_kana(target), "note": str(it.get("note") or "")[:200],
+            "speaker": next((x["speaker"] for x in lines if x["speaker"]), ""), "before": before,
+            "cut": float(cut) if isinstance(cut, (int, float)) or (isinstance(cut, str) and re.fullmatch(r"[\d.]+", cut)) else None}
+    item["id"] = hashlib.sha1(f"{show}|{ep}|{item['start']}|{item['end']}|{target}|{before}".encode()).hexdigest()[:10]
+    return item
+
+
+def line_args(a) -> dict:
+    a = a if isinstance(a, dict) else {}
+    its = [x for x in (a.get("items") or []) if isinstance(x, dict)][:60]
+    n = a.get("n")
+    return {"show": str(a.get("show") or media_default())[:40], "items": its,
+            "n": max(1, min(60, int(n))) if str(n or "").isdigit() else len(its)}
+
+
+def line_file(d: dict) -> str:
+    return os.path.join(LEARNERS, *learner(d), "line.jsonl")
+
+
+def line_done_ids(d: dict, plan: str, step) -> set:
+    return {r.get("id") for r in _jsonl(line_file(d)) if r.get("plan") == plan and str(r.get("step")) == str(step)}
+
+
+def line_items(d: dict, a: dict, plan: str = "", step=None) -> dict:
+    """A plan step's items, resolved, minus the ones already answered in it. The page gets no target or line text."""
+    la = line_args(a)
+    done = line_done_ids(d, plan, step) if plan else set()
+    out, bad = [], []
+    for it in la["items"]:
+        r = line_resolve(d, la["show"], it)
+        if r.get("error"):
+            bad.append(r["error"])
+            continue
+        _LINE_ITEMS[r["id"]] = r
+        if r["id"] not in done:
+            out.append({k: r[k] for k in ("id", "ep", "note", "speaker")} | {"dur": round(r["end"] - r["start"], 1)})
+    return {"show": la["show"], "title": media_cfg(d, la["show"]).get("title", la["show"]),
+            "items": out[:max(0, la["n"] - len(done))], "missing": bad}
+
+
+def line_item(d: dict, iid: str) -> dict:
+    if iid not in _LINE_ITEMS:  # after a restart: rebuild from the plans
+        base = plans_dir(d)
+        for f in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            pl = plan_load(d, f[:-len(".plan.json")]) if f.endswith(".plan.json") else None
+            for s in (pl or {}).get("steps") or []:
+                if s.get("tool") == "line":
+                    line_items(d, s.get("args") or {})
+    return _LINE_ITEMS.get(iid) or {}
+
+
+def line_clip(d: dict, it: dict) -> str:
+    """The clip's wav (24 kHz mono), cut once from his file and cached."""
+    md = media_dir(d, it["show"])
+    fn = os.path.join(md, "clips", f"ep{it['ep']:02d}_{int(it['start'] * 100)}_{int(it['end'] * 100)}.wav")
+    if os.path.isfile(fn) and os.path.getsize(fn) > 1000:
+        return fn
+    cfg = media_cfg(d, it["show"])
+    video = (cfg.get("video") or "").format(ep=it["ep"])
+    if not video or not os.path.isfile(video):
+        raise RuntimeError(f"episode {it['ep']}'s file can't be reached (is the drive or share with the videos connected?)")
+    ff = ffmpeg_bin()
+    if not ff:
+        raise RuntimeError("ffmpeg is not found")
+    lang = cfg.get("audio_lang") or "jpn"
+    os.makedirs(os.path.dirname(fn), exist_ok=True)
+    sfn = os.path.join(md, "streams.json")  # the episode's first audio track in that language, found once
+    streams = load_json(sfn, {}) or {}
+    key = f"{it['ep']}|{lang}"
+    if key not in streams:
+        pr = subprocess.run([ffmpeg_bin("ffprobe"), "-v", "error", "-select_streams", "a", "-show_entries",
+                             "stream=index:stream_tags=language", "-of", "csv=p=0", video], capture_output=True, text=True, timeout=60)
+        idx = next((ln.split(",")[0] for ln in pr.stdout.splitlines() if ln.strip().endswith("," + lang)), None)
+        if idx is None:
+            raise RuntimeError(f"no {lang} audio in episode {it['ep']}")
+        streams[key] = int(idx)
+        save_json(sfn, streams)
+    s0 = max(0.0, it["start"] - LINE_PAD)
+    p = subprocess.run([ff, "-v", "error", "-y", "-ss", f"{s0:.2f}", "-i", video, "-t", f"{it['end'] + LINE_TAIL - s0:.2f}",
+                        "-map", f"0:{streams[key]}", "-ac", "1", "-ar", "24000", fn], capture_output=True, timeout=90)
+    if p.returncode or not os.path.isfile(fn):
+        raise RuntimeError("the clip could not be cut: " + p.stderr.decode("utf-8", "replace")[-200:])
+    return fn
+
+
+def line_cut(d: dict, it: dict, fn: str) -> float:
+    """Seconds into the clip where the cut falls: the plan's number (from the caption start), else the target's first
+    word by the listener's word times on the clip (cached beside it), else by the share of sounds before it."""
+    if it.get("cut") is not None:
+        return it["cut"] + LINE_PAD
+    side = fn[:-4] + ".json"
+    allc = load_json(side, {}) or {}
+    info = allc.get(it["id"]) if isinstance(allc.get(it["id"]), dict) else {}  # per item: one clip, several targets
+    with wave.open(fn) as w:
+        dur = w.getnframes() / w.getframerate()
+    if it["before"] and "cut" not in info:
+        info["cut"], info["by"] = None, "share"
+        try:
+            st = hear_state()
+            if not (st and st.get("ready")):
+                info["why"] = "listener not ready"
+            else:
+                import numpy as np
+                with wave.open(fn) as w:
+                    a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32)
+                b16 = np.interp(np.arange(0, len(a), 1.5), np.arange(len(a)), a).astype(np.int16)
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as o:
+                    o.setnchannels(1); o.setsampwidth(2); o.setframerate(16000); o.writeframes(b16.tobytes())
+                req = urllib.request.Request(HEAR + "/", json.dumps({"wav": base64.b64encode(buf.getvalue()).decode(), "lang": "ja", "both": False}).encode(),
+                                             {"Content-Type": "application/json"})
+                ws = (json.loads(urllib.request.urlopen(req, timeout=30).read()).get("ja") or {}).get("words") or []
+                want, acc, bounds = len(say_kana(it["before"])), 0, []
+                for w in ws:  # each word's start, with how many sounds came before it
+                    if w.get("s") is not None:
+                        bounds.append((acc, float(w["s"])))
+                    acc += len(say_kana(w.get("w", "")))
+                if bounds:  # the boundary nearest the sounds before the cut (a tie: the later one)
+                    _, s_cut = min(bounds, key=lambda x: (abs(x[0] - want), -x[0]))
+                    info["cut"], info["by"] = round(max(0.2, s_cut - 0.08), 2), "words"  # early rather than late: a late cut gives away the first sound
+        except Exception as e:  # noqa: BLE001
+            info["why"] = str(e)[:120]
+        if info.get("cut") or info.get("why") != "listener not ready":  # tried with the listener: keep, even a miss
+            save_json(side, {**{k: v for k, v in allc.items() if isinstance(v, dict)}, it["id"]: info})
+    if info.get("cut") and 0.2 < info["cut"] < dur - 0.2:
+        return info["cut"]
+    k_all, k_before = len(say_kana(it["text"])) or 1, len(say_kana(it["before"]))
+    span = it["end"] - it["start"]
+    return round(LINE_PAD + span * k_before / k_all, 2) if it["before"] else round(LINE_PAD + span * 0.6, 2)
+
+
+def line_audio(d: dict, iid: str, part: str) -> bytes:
+    it = line_item(d, iid)
+    if not it:
+        raise RuntimeError("no such line (open Today again)")
+    fn = line_clip(d, it)
+    with wave.open(fn) as w:
+        sr, ch, sw, fr = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.readframes(w.getnframes())
+    step = ch * sw
+    if part in ("head", "tail"):
+        k = int(line_cut(d, it, fn) * sr) * step
+        fr = fr[:k] if part == "head" else fr[k:]
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as o:
+        o.setnchannels(ch); o.setsampwidth(sw); o.setframerate(sr); o.writeframes(fr)
+    return buf.getvalue()
+
+
+def line_judge(d: dict) -> dict:
+    """His answer to one line -> the net's judge on the target (any inflection), or his reading holding the target's
+    sounds; then the line itself, for the page to show."""
+    it = line_item(d, str(d.get("id") or ""))
+    if not it:
+        return {"error": "no such line (open Today again)"}
+    reveal = {"line": it["text"], "target": it["target"], "before": it["before"], "speaker": it["speaker"], "ep": it["ep"],
+              "at": f"{int(it['start'] // 60)}:{int(it['start'] % 60):02d}"}
+    if d.get("idk"):
+        return {"verdict": "idk", **reveal}
+    r = net_judge({"wav": d.get("wav"), "typed": d.get("typed"), "show": it["target"], "kana": it["kana"], "dry": d.get("dry")})
+    if r.get("error") and not r.get("verdict"):
+        return r
+    heard = say_kana(r.get("ja") or r.get("typed") or str(d.get("typed") or ""))
+    tk = say_kana(it["kana"]) if it["kana"] else ""
+    if r.get("verdict") != "match" and tk and (heard.startswith(tk) or (len(tk) >= 4 and tk in heard)):
+        r["verdict"], r["by_sound"] = "match", True
+    return {**{k: r.get(k) for k in ("verdict", "ja", "en", "ja_all", "onset_s", "word_s", "clip", "rival", "by_sound")}, **reveal}
+
+
+def line_save(d: dict) -> dict:
+    it = line_item(d, str(d.get("id") or ""))
+    tries = [{k: t.get(k) for k in ("verdict", "ja", "typed", "latency_ms", "onset_s", "word_s", "clip", "replays", "rival", "by_sound")}
+             for t in (d.get("tries") or []) if isinstance(t, dict)][:6]
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "plan": str(d.get("plan") or "")[:40], "step": d.get("step"),
+           "id": str(d.get("id") or "")[:12], "show": it.get("show"), "ep": it.get("ep"), "start": it.get("start"), "end": it.get("end"),
+           "target": it.get("target"), "tries": tries, "replays": int(d.get("replays") or 0),
+           "first": tries[0]["verdict"] if tries else "", "final": tries[-1]["verdict"] if tries else "", **eased_tag(d)}
+    if d.get("dry") or sim_run():
+        return {"ok": True, "dry": True, "row": row}
+    with lock:
+        with open(line_file(d), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + chr(10))
+    return {"ok": True, "saved": True}
+
+
+def line_lines(rows: list) -> list:
+    if not rows:
+        return ["- no lines answered"]
+    c = collections.Counter(r.get("first") for r in rows)
+    out = [f"- {len(rows)} lines · first try: " + " · ".join(f"{k or 'none'} {v}" for k, v in c.most_common())]
+    for r in rows:
+        t0 = (r.get("tries") or [{}])[0]
+        lat = t0.get("latency_ms")
+        out.append(f"  - ep {r.get('ep')} {int((r.get('start') or 0) // 60)}:{int((r.get('start') or 0) % 60):02d} · {r.get('target')} · "
+                   f"{r.get('first')}{' (by its sounds)' if t0.get('by_sound') else ''}"
+                   f"{f' · {lat / 1000:.1f} s' if isinstance(lat, (int, float)) else ''}"
+                   f"{' · said: ' + (t0.get('ja') or t0.get('typed') or '') if (t0.get('ja') or t0.get('typed')) else ''}"
+                   f"{' · ' + str(r['replays']) + ' replays' if r.get('replays') else ''}{' · eased' if r.get('eased') else ''}")
+    return out
+
+
 def plan_active(d: dict = None, dry: bool = False):
-    """(plan, result, step indexes not ended) for the first plan (by file name) with a step left; else (None, {}, [])."""
+    """(plan, result, step indexes not ended) for the first plan (by file name) with a step left; else (None, {}, []).
+    #188: while he stepped down to the low-power block (Tired), that plan comes first."""
+    es = eased_state(dict(d or {}, dry=dry))
+    if es.get("paused"):
+        lp = low_plan(d, dry, exclude=es["paused"])
+        if lp:
+            return lp
     base = plans_dir(d)
     if not os.path.isdir(base):
         return None, {}, []
@@ -7159,7 +7813,7 @@ def net_saved_items(d: dict, pid: str, step) -> set:
             if r.get("plan") == pid and str(r.get("step")) == str(step)}
 
 
-def plan_step_open(d: dict, pl: dict, i: int, spent: float = 0) -> bool:
+def plan_step_open(d: dict, pl: dict, i: int, spent: float = 0, since: str = "") -> bool:
     """#145: a net step is done only when every one of its words has a saved row. Opening it and leaving (a reload, Home,
     an old tab) used to end it: three nets on 12-14 closed with 0 or 1 of 8 words saved and Today moved on.
     #146: a review step is done when nothing is due or its planned minutes are spent (12-15: the model was down, review
@@ -7169,7 +7823,26 @@ def plan_step_open(d: dict, pl: dict, i: int, spent: float = 0) -> bool:
         return bool(pack_left(d, s))
     if s.get("tool") == "review":
         want = float(s.get("minutes") or PLAN_TOOLS["review"][1])
-        return spent < want * 0.8 and bool(due_items(progress()))
+        # #171: one run of the words that fit, then the step is done (12-16: a 5-minute step ran three times, unannounced);
+        # a run under a minute (the model was down, #146) leaves it open
+        # #178: done by words answered, not by minutes open (12-16: the review screen sat open 62.8 min with nothing
+        # answered; the step ended, Home said the day was done and offered the report)
+        p = progress()
+        if not due_items(p, d=d):
+            return False
+        n_want = max(1, int(want * 60 // review_pace(d)))
+        answered = sum(1 for it in p["items"].values() for m in it.get("met") or []
+                       if m.get("via") == "review" and since and str(m.get("at", "")) >= since)
+        return spent < min(1.0, want * 0.8) or answered < n_want
+    if s.get("tool") == "talk" and (s.get("args") or {}).get("mode") == "scene":  # #15: open until every run is kept
+        return scene_runs_done(d, pl["id"], i) < scene_args(s.get("args"))["runs"]
+    if s.get("tool") == "line":  # #190: open until its lines are answered
+        la = line_args(s.get("args"))
+        return len(line_done_ids(d, pl["id"], i)) < min(la["n"], len(la["items"]))
+    if s.get("tool") == "clerk":  # #182: open until its n lines are answered
+        return clerk_done(d, pl["id"], i) < clerk_args(s.get("args"))["n"]
+    if s.get("tool") == "talk" and (s.get("args") or {}).get("mode") == "ramble":  # #172: open until n rambles are kept
+        return ramble_done(d, pl["id"], i) < ramble_args(s.get("args"))["n"]
     if s.get("tool") != "net":
         return False
     items = net_items(d, dict(s.get("args") or {})).get("items") or []
@@ -7236,7 +7909,7 @@ def plan_mark(d: dict, row: dict) -> None:
             if pl["steps"][i].get("tool") == "chat" and not d.get("chat_done"):  # #150: only his "done in chat" ends it
                 st["left"] = now
                 st.pop("end", None)
-            elif not dry and plan_step_open(d, pl, i, float(st.get("minutes") or 0) + row["minutes"]):
+            elif not dry and plan_step_open(d, pl, i, float(st.get("minutes") or 0) + row["minutes"], str(st.get("start") or "")):
                 st["left"] = now  # #145: left before every word was asked: still open, its remaining words come next time
                 st.pop("end", None)
             else:
@@ -7416,6 +8089,7 @@ def recall_save(d: dict) -> dict:
            # for the picture, once the Phase 0 gate lets lessons in: form recall, its context, the cue kind, the ladder
            "picture": {"task": "recall", "dir": "form", "ctx": "story" if d.get("cue_kind") == "story" else "isolated",
                        "source": "lesson", "cold": int(d.get("ask") or 1) == 1, "pending": "Phase 0 gate"}}
+    row.update(eased_tag(d))  # #188
     os.makedirs(os.path.dirname(recall_dir(d)), exist_ok=True)
     with lock:
         with open(os.path.join(os.path.dirname(recall_dir(d)), "recall.jsonl"), "a", encoding="utf-8") as f:
@@ -7558,7 +8232,7 @@ def net_items(d: dict, a: dict) -> dict:
     # English is a crutch; the goal is studying in Japanese alone ("at some point you can use
     # Japanese to teach more Japanese ... that's what a Japanese dictionary is"). So a stack leads with Japanese and
     # keeps English for last.
-    if stack and not langs:
+    if not langs:  # every net leads with Japanese (notes/DOCTRINE.md §8; stacks since #137, all nets since 2026-12-16)
         langs = list(NET_LANG_ORDER)
     bank = _recall_bank()
     items, no_cue = [], []
@@ -7693,11 +8367,23 @@ def net_save(d: dict) -> dict:
                                               "onset_s", "word_s", "latency_ms", "nothing", "after", "said", "near", "in_list", "looped")} for t in tries],
            "picture": {"task": "recall", "dir": "form", "ctx": "story" if d.get("cue_kind") == "story" else "isolated",
                        "source": "lesson", "cold": int(d.get("ask") or 1) == 1, "pending": "Phase 0 gate"}}
+    row.update(eased_tag(d))  # #188
     os.makedirs(os.path.join(LEARNERS, *learner(d)), exist_ok=True)
     with lock:
         with open(os.path.join(LEARNERS, *learner(d), "net.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + chr(10))
     return {"ok": True, "saved": True}
+
+
+def net_owned_first(d: dict, items: list) -> list:
+    """#188: words whose last net step sorted them "out" (they came) first, the rest after, order kept within."""
+    by = collections.defaultdict(list)
+    for r in _jsonl(os.path.join(LEARNERS, *learner(d), "net.jsonl")):
+        by[(r.get("item") or r.get("ja"), r.get("plan"), str(r.get("step")))].append(r)
+    last = {}
+    for (item, _, _), rs in sorted(by.items(), key=lambda kv: max(r.get("at", "") for r in kv[1])):
+        last[item] = net_sort(net_word(rs))[0]
+    return sorted(items, key=lambda it: last.get(it["id"]) != "out")
 
 
 def net_word(rows: list) -> dict:
@@ -7907,6 +8593,22 @@ def plan_step_lines(d: dict, s: dict, st: dict, dry: bool) -> list:
                 q = r.get("asked") or talk_asked(d, r.get("prompt", ""), r.get("at", ""))  # #129
                 asked = f"asked 「{q['ja']}」{' (' + q['en'] + ')' if q.get('en') else ''}{', ' + q['made_by'] if q.get('made_by') else ''} · " if q.get("ja") else "question not saved · "
                 out.append(f"- {r.get('phase')} ({r.get('prompt')}): {asked}said {said[:160]}{' · gaps: ' + gaps if gaps else ''}")
+        if (s.get("args") or {}).get("mode") == "scene":  # #15
+            if dry:
+                out.append("- (dry: scene runs are not kept in a dry run)")
+            out += scene_lines([r for r in _jsonl(scene_file(d)) if _in(r.get("at", ""), a, b)])
+        if (s.get("args") or {}).get("mode") == "ramble":  # #172
+            if dry:
+                out.append("- (dry: rambles are not kept in a dry run)")
+            out += ramble_lines([r for r in _jsonl(ramble_file(d)) if _in(r.get("at", ""), a, b)])
+    elif tool == "line":  # #190
+        if dry:
+            out.append("- (dry: lines are not kept in a dry run)")
+        out += line_lines([r for r in _jsonl(line_file(d)) if _in(r.get("at", ""), a, b)])
+    elif tool == "clerk":  # #182
+        if dry:
+            out.append("- (dry: clerk lines are not kept in a dry run)")
+        out += clerk_lines([r for r in _jsonl(clerk_file(d)) if _in(r.get("at", ""), a, b)])
     elif tool == "recall":  # #131
         if dry:
             out.append("- (dry: recall answers are not kept in a dry run)")
@@ -7928,6 +8630,13 @@ def plan_step_lines(d: dict, s: dict, st: dict, dry: bool) -> list:
                         wrong += 1
                         missed.append(it.get("ja", ""))
         out.append(f"- {right} right, {wrong} missed" + (": " + ", ".join(missed[:20]) if missed else ""))
+        slow = [f"{it.get('ja', '')} (back {it.get('due', '')})" for it in progress()["items"].values()  # #171
+                if it.get("wrong") and slow_lane(it)]
+        if slow:
+            out.append(f"- slow lane ({len(slow)}): " + ", ".join(slow[:16]))
+        says = [it.get("ja", "") for it in progress()["items"].values() if it.get("say_again")]
+        if says:
+            out.append(f"- say-backs pending ({len(says)}): " + ", ".join(says[:12]))
     elif tool in ("lesson", "check"):
         kinds = collections.Counter(r.get("kind") for r in _jsonl(os.path.join(LEARNERS, *learner(d), "events.jsonl")) if _in(r.get("at", ""), a, b))
         if kinds:
@@ -7947,6 +8656,20 @@ def plan_return(d: dict, pl: dict, res: dict, dry: bool = False) -> str:
     notes = [n for n in _jsonl(notes_path(d, dry)) if n.get("at", "") >= t0[:19] and (not res.get("finished") or n.get("at", "") <= res["finished"])]
     L += ["## His notes (his words, first)", ""] + ([f"- ({n['at'][11:16]}, {n.get('block') or n.get('where') or '-'}"
                                                      f"{', step ' + str(n['step'] + 1) if 'step' in n else ''}) {n['text']}" for n in notes] or ["- none"]) + [""]
+    fr = [r for r in _jsonl(field_file(d)) if r.get("at", "") >= t0[:19] and (not res.get("finished") or r.get("at", "") <= res["finished"])]
+    od = outside_today(d, day_of(res["started"])) if res.get("started") else {}
+    if od:  # #187
+        L += ["## Japanese outside the tutor that day (his line)", "",
+              f"- {str(od['minutes']) + ' min' if od.get('minutes') is not None else 'no minutes given'}{': ' + od['what'] if od.get('what') else ''} (written {od['at'][11:16]})", ""]
+    if fr:  # #185
+        L += ["## His field reports (what happened out there, his words)", ""] + field_lines(fr) + [""]
+    fb = [r for r in _jsonl(feedback_file(d)) if r.get("at", "") >= t0[:19] and (not res.get("finished") or r.get("at", "") <= res["finished"])]
+    tp = [r for r in tired_rows(d, dry) if r.get("at", "") >= t0[:19] and (not res.get("finished") or r.get("at", "") <= res["finished"])]
+    if tp:  # #188
+        L += ["## Tired (his presses, and what he chose)", ""] + tired_lines(tp) + [
+            "(Rows made while easier was on carry eased: true. Read them apart from normal ones: easier = only what he"
+            " already owns, nothing new, so a right answer there says less.)", ""]
+    win = eased_windows(d, dry)
     L += ["## Steps", ""]
     for i, s in enumerate(pl["steps"]):
         st = steps.get(str(i)) or {}
@@ -7955,7 +8678,14 @@ def plan_return(d: dict, pl: dict, res: dict, dry: bool = False) -> str:
         L.append(f"### {i + 1}. {name} [{s.get('tool')}] · {state}{' · ' + str(st.get('minutes')) + ' min' if st.get('minutes') else ''}")
         if s.get("why"):
             L.append(f"(planned because: {s['why']})")
-        L += plan_step_lines(d, s, st, dry) + plan_step_extra(d, pl, i, s, st, dry) + [""]
+        ez = [a for a, b in win if st.get("start") and a <= (st.get("end") or "9999") and b >= st["start"]]
+        if ez:  # #188
+            L.append(f"- **eased**: easier was on for {'all' if ez[0] <= st['start'] else 'part'} of this step (from {max(ez[0], st['start'])[11:16]}); its rows carry eased: true")
+        L += plan_step_lines(d, s, st, dry) + plan_step_extra(d, pl, i, s, st, dry)
+        L += feedback_lines([r for r in fb if r.get("plan") == pl["id"] and r.get("step") == i]) + [""]  # #186
+    other = [r for r in fb if r.get("plan") != pl["id"]]
+    if other:
+        L += ["## His one-tap feedback on other things in this window", ""] + feedback_lines(other, named=True) + [""]
     return "\n".join(L)
 
 
@@ -8065,9 +8795,12 @@ def today_view(d: dict = None) -> dict:
     # spine below still gets him rolling.
     dry = bool((d or {}).get("dry"))
     pl, pres, plan_left = plan_active(d, dry)
+    eased = eased_on(dict(d or {}, dry=dry))  # #188
     plan_info = None
+    done_steps = []  # #171 / request 10: a plan's done chips are its own step titles
     if pl:
         plan_info = {"id": pl["id"], "priority": pl.get("priority", ""), "why": pl.get("why", ""),
+                     "power": str(pl.get("power") or "")[:10],  # #184: "low" = an easier block, shown as a chip only
                      "steps": len(pl["steps"]), "left": len(plan_left)}
         for rank, i in enumerate(plan_left):
             s = pl["steps"][i]
@@ -8080,13 +8813,31 @@ def today_view(d: dict = None) -> dict:
                  "value": 100 - rank, "why": s.get("why") or "", "plan": pl["id"], "step": i, "args": a,
                  **({"triggers": step_triggers(s)} if step_triggers(s) else {})}
             if tool == "warm":
-                b["sentences"] = a.get("sentences") or warm_pick(d, int(a.get("n") or 16))
+                b["sentences"] = a.get("sentences") or warm_pick(d, int(a.get("n") or 16), eased=eased)
             elif tool == "pack":
                 b["pack"] = a.get("pack") or (pack_active(d) or {}).get("id", "")
             elif tool == "lesson":
                 b["text"] = a.get("text") or (text["id"] if text else "")
             elif tool == "review":
                 b["due"] = len(st["due"])
+            elif tool == "talk" and a.get("mode") == "scene":  # #15
+                b["scene"] = scene_args({**a, "seed": a.get("seed") or f"{pl['id']}|{i}"})
+                if eased:  # #188: goals he has handled first (the opening's goal stays first), two a run
+                    b["scene"] = scene_eased(d, a, b["scene"], f"{pl['id']}|{i}")
+                b["runs_done"] = scene_runs_done(d, pl["id"], i)
+            elif tool == "line":  # #190
+                b["line"] = line_items(d, a, pl["id"], i)
+            elif tool == "clerk":  # #182
+                ca = clerk_args(a)
+                b["clerk"] = {**ca, "items": clerk_items(d, ca, pl["id"], i, eased=eased)}
+                if eased and not b["clerk"]["items"]:  # #188: nothing caught at full speed yet: the step waits for a fresher moment
+                    continue
+                b["clerk_done"] = clerk_done(d, pl["id"], i)
+            elif tool == "talk" and a.get("mode") == "ramble":  # #172
+                b["ramble"] = ramble_args(a)
+                if eased:  # #188: a prompt he has already talked to, again
+                    b["ramble"] = ramble_eased(d, b["ramble"])
+                b["ramble_done"] = ramble_done(d, pl["id"], i)
             elif tool == "recall":  # #131
                 b.update(recall_items(d, a))
             elif tool == "net":  # #133
@@ -8094,11 +8845,15 @@ def today_view(d: dict = None) -> dict:
                 done = net_saved_items(d, pl["id"], i)  # #145: a net left part way goes on with the words not yet asked
                 if done:
                     b["items"] = [it for it in b["items"] if it["id"] not in done]
+                if eased:  # #188: words that came out before go first; the first sound is offered at once (page)
+                    b["items"] = net_owned_first(d, b["items"])
+                    b["first_at_once"] = True
                     b["resumed"] = len(done)
             cand.append(b)
         for k, v in (pres.get("steps") or {}).items():
             if v.get("end") and k.isdigit() and int(k) < len(pl["steps"]):
                 ended.add(pl["steps"][int(k)].get("tool"))
+                done_steps.append((int(k), pl["steps"][int(k)].get("title") or PLAN_TOOLS.get(pl["steps"][int(k)].get("tool"), ("",))[0]))
     else:  # no plan: the fixed spine, so he can always get rolling
         if "warm" not in ended and not ended - {"close", "ear"}:
             warm = warm_pick(d, 16)  # #103: 16, heard once each
@@ -8130,11 +8885,22 @@ def today_view(d: dict = None) -> dict:
     # long he wants today to be and how long he has been at it. Short: drop the least valuable blocks, then shorten the
     # rest toward their minimum. Long: the spine at full length, then extras appended while time is left.
     budget = float((d or {}).get("budget") or 0)
-    left = max(0.0, budget - minutes) if budget else None
+    # #173: a plan played after the day was closed is a second session: the dial counts its own minutes, not the first
+    # session's (12-16: 22 of 30 min were spent on 16a, so all of 16c's steps were dropped and "Start it now" offered
+    # only "Another talk")
+    closed_at = max((r.get("at", "") for r in rows if r.get("block") == "close" and r.get("phase") == "end"), default="")
+    dial_minutes = minutes
+    if pl and plan_left and closed_at:
+        dial_minutes = round(sum(r.get("minutes", 0) for r in rows if r.get("phase") == "end" and r.get("block") != "close"
+                                 and r.get("at", "") > closed_at), 1)
+    left = max(0.0, budget - dial_minutes) if budget else None
     blocks = list(cand)
     if left is not None:
+        keep = next((b for b in blocks if b.get("plan")), None)
         while blocks and sum(b["min"] for b in blocks) > left:
             blocks.remove(min(blocks, key=lambda b: b["value"]))
+        if keep and not any(b.get("plan") for b in blocks):  # #178: while a plan step is open it is the big button,
+            blocks.insert(0, keep)                              # never "done" (the dial only trims the steps after it)
         full, low = sum(b["minutes"] for b in blocks), sum(b["min"] for b in blocks)
         if blocks and full > left:
             f = (left - low) / max(0.1, full - low)
@@ -8176,11 +8942,47 @@ def today_view(d: dict = None) -> dict:
     gains = {"said_first_time": first_said[:30], "understood_first_time": first_heard[:30], "reviews": via["review"],
              "talks": talks_today, "minutes": minutes}
     gains["ear_words"] = est["words"] if est["asked"] else None
-    closed = any(r.get("block") == "close" and r.get("phase") == "end" for r in rows)  # #100: he closed the day
+    # #100: he closed the day. #173: a block started after the close opens it again (a second session), until he
+    # closes it again; Today then goes from step to step as on any open day
+    last_start = max((r.get("at", "") for r in rows if r.get("phase") == "start" and r.get("block") != "close"), default="")
+    closed = bool(closed_at) and closed_at >= last_start
+    when = plan_when(d, pl, plan_left, day, closed_at)
+    es = eased_state(dict(d or {}, dry=dry))
+    low = low_plan(d, dry, exclude=pl["id"] if pl else "") if not closed else None
+    pickup = None
+    if es.get("paused") and pl and pl["id"] == es["paused"] and not low and not closed:  # #188: the low block is done
+        pickup = {"plan": pl["id"], "title": blocks[0]["title"] if blocks else "", "step": blocks[0].get("step") if blocks else None}
+        blocks = []
+    if when == "later" and not closed:  # #177: a plan for another day never becomes tonight's "Next" (12-16: 16c ending
+        blocks = []                     # would have offered 17a's first step); the open day shows its work done
     return {"day": day, "done": sorted(ended), "next": blocks[0] if blocks else None, "spine": blocks,
             "more": more, "gains": gains, "started": bool(rows), "minutes": minutes, "budget": budget, "left": left,
             "planned": sum(b["minutes"] for b in blocks), "estimate": est, "closed": closed, "lesson_open": lesson_open,
-            "plan": plan_info}
+            "plan": plan_info, **plan_done_today(d, dry, day, pl, done_steps),
+            "plan_when": when, "eased": bool(es.get("on")), "pickup": pickup,
+            "low_waiting": {"plan": low[0]["id"], "title": low[0].get("priority") or low[0]["id"]} if low else None}
+
+
+def plan_when(d: dict, pl, plan_left, day: str, closed_at: str):
+    """#174 (to_build 20): a plan with steps left, seen on a closed day, is "today" (more for today, agreed after the
+    lesson: the lesson reopened) or "later" (next time: another day). The plan's own "for" decides ("today", a date,
+    or "later"); without it, a plan written after today's close is today's. Not from the file name."""
+    if not (pl and plan_left):
+        return None
+    f = str(pl.get("for") or "").strip().lower()
+    try:
+        written = dt.datetime.fromtimestamp(os.path.getmtime(os.path.join(plans_dir(d), pl["id"] + ".plan.json"))).isoformat(timespec="seconds")
+    except OSError:
+        written = ""
+    if f == "today":
+        return "today"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", f):  # #177: a dated plan is today's from its day on
+        return "today" if f <= day else "later"
+    if f:  # "later": the next day it is today's
+        return "later" if not written or written[:10] >= day else "today"
+    if not closed_at:
+        return "today"
+    return "today" if written > closed_at and written[:10] == day else "later"
 
 
 # ---------------------------------------------------------------- closing the day: the nuts and bolts (#100)
@@ -8188,6 +8990,37 @@ def today_view(d: dict = None) -> dict:
 # What the program can count is counted here; what only the agent (Claude, between sessions) can judge is read from the
 # learner's plan_notes.json, which the agent keeps (AGENT.md). Each area says what it rests on, so a thin number shows
 # as thin.
+# ---------------------------------------------------------------- outside time (#187, to_build 23.4, JOURNEY P19)
+# One optional line on the day's report: Japanese outside the tutor today, minutes and what (anime, a YouTube video,
+# music, a chat). The last entry for a day is the day's answer. Rows: outside.jsonl; in the session return.
+def outside_file(d: dict) -> str:
+    return os.path.join(LEARNERS, *learner(d), "outside.jsonl")
+
+
+def outside_today(d: dict, day: str = None) -> dict:
+    day = day or day_of()
+    rows = [r for r in _jsonl(outside_file(d)) if r.get("day") == day]
+    return rows[-1] if rows else {}
+
+
+def outside_save(d: dict) -> dict:
+    m = str(d.get("minutes") or "").strip()
+    what = str(d.get("what") or "").strip()[:300]
+    if not m.isdigit() and not what:
+        return {"error": "nothing to keep"}
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "day": day_of(),
+           "minutes": min(1440, int(m)) if m.isdigit() else None, "what": what}
+    if d.get("dry") or sim_run():
+        return {"ok": True, "dry": True, "row": row}
+    with lock:
+        with open(outside_file(d), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    pl, _, _ = plan_active(d, False)
+    if pl:
+        plan_write_return(d, pl, False)
+    return {"ok": True, "row": row}
+
+
 def day_close_view(d: dict = None) -> dict:
     tv = today_view(d)
     est = tv["estimate"]
@@ -8477,7 +9310,8 @@ def talk_snag(d: dict) -> dict:
     lem = {t.get("lemma", "").split("-")[0] for t in tokens(jaonly)} if jaonly.strip() else set()
     used = sorted(k for k in known if k in jaonly or k in lem)
     stats = {"seconds": round(span, 1), "mora": mora, "mora_min": round(mora / max(0.1, span - paused) * 60), "paused": round(paused, 1),
-             "pauses": len(pz["pauses"]), "english": sum(1 for g in gaps if g["kind"] == "english"), "katakana": sum(1 for g in gaps if g["kind"] == "katakana")}
+             "pauses": len(pz["pauses"]), "english": sum(1 for g in gaps if g["kind"] == "english"), "katakana": sum(1 for g in gaps if g["kind"] == "katakana"),
+             "fluency": speech_measures(raw, d.get("lead"), mora)}  # #16
     aimed = []
     for t in (d.get("targets") or [])[:3]:
         tj = str(t.get("ja", ""))[:20]
@@ -8510,6 +9344,1016 @@ def talk_snag(d: dict) -> dict:
         with open(os.path.join(talk_dir(d), stamp + ".wav"), "wb") as f:
             f.write(raw)
         out["clip"] = stamp
+    return out
+
+
+# ---- #16: speaking measures at the research standard (Tutor chat request 16; notes/DOCTRINE.md §5, §5b)
+FLUENCY_CUT = 0.25  # s: the cut-off fluency studies use (0.25-0.3). The 0.9 s list stays for the page's chips
+FREEZE_S = 3.0  # s: a silent gap this long is a freeze (a filler is sound, so a silence from the audio has none)
+
+
+def speech_measures(raw: bytes, lead=None, mora: int = 0) -> dict:
+    """Pauses, onset and freezes from the audio's loudness, never from Whisper's text (it drops fillers like えーと).
+    lead: seconds from the end of the partner's line to the start of the recording, so onset = lead + first sound.
+    mora (from the transcript) gives the rates and mean length of run; the pauses do not depend on it."""
+    pz = _pauses(raw, FLUENCY_CUT)
+    if pz["end"] <= pz["start"]:
+        return {"cut": FLUENCY_CUT, "spoke": False}
+    ps, span = pz["pauses"], max(0.01, pz["end"] - pz["start"])
+    paused = sum(x["e"] - x["s"] for x in ps)
+    out = {"cut": FLUENCY_CUT, "spoke": True, "span": round(span, 2), "pauses": len(ps), "paused": round(paused, 2),
+           "pause_mean": round(paused / len(ps), 2) if ps else 0, "freezes": sum(1 for x in ps if x["e"] - x["s"] >= FREEZE_S),
+           "runs": len(ps) + 1}
+    try:
+        lead = float(lead) if lead is not None else None
+    except (TypeError, ValueError):
+        lead = None
+    if lead is not None and 0 <= lead < 30:
+        out["onset"] = round(lead + pz["start"], 2)
+        out["freeze_at_start"] = out["onset"] >= FREEZE_S
+    if mora:
+        out.update({"mora": mora, "mlr": round(mora / out["runs"], 1), "speech_rate": round(mora / span * 60),
+                    "artic_rate": round(mora / max(0.1, span - paused) * 60)})
+    return out
+
+
+# ---- #15: scenes, rehearsed trip exchanges in talk (Tutor chat request 15; notes/DOCTRINE.md §5, §5b). The same
+# exchange `repeat` times with a shrinking time budget, then once varied. The partner (local model) asks back when it
+# did not understand and prompts, never recasts, on the plan's 1-2 targets.
+SCENE_SHRINK = (1.0, 0.8, 0.67, 0.55)
+SCENE_SCHEMA = {"type": "object", "properties": {"understood": {"type": "boolean"}, "kind": {"type": "string", "enum": ["reply", "askback", "prompt", "close"]},
+                "ja": S, "en": S, "goal_reached": {"type": "boolean"}, "why": S}, "required": ["understood", "kind", "ja", "en", "goal_reached", "why"]}
+
+
+def scene_args(a) -> dict:
+    """A plan step's scene, cleaned: the fields the Tutor chat writes, with defaults."""
+    a = a if isinstance(a, dict) else {}
+    t = lambda k, n=200: str(a.get(k) or "").strip()[:n]
+    num = lambda k, lo, hi, dflt: max(lo, min(hi, int(a.get(k) or dflt))) if str(a.get(k) or dflt).isdigit() else dflt
+    sc = {"situation": t("situation"), "situation_en": t("situation_en"), "his_role": t("his_role", 80), "partner_role": t("partner_role", 80),
+          "goal": t("goal"), "opening": t("opening", 120), "opening_en": t("opening_en"), "vary": t("vary", 300),
+          "targets": [x if isinstance(x, (str, dict)) else str(x) for x in (a.get("targets") or [])][:3],
+          "repeat": num("repeat", 1, 5, 3), "seconds": num("seconds", 30, 600, 150), "max_turns": num("max_turns", 2, 16, 8),
+          "faster": bool(a.get("faster")), "board": t("board", 20)}  # #189: which Gate 1 scene this is
+    # #176 (to_build 21): a handful of small goals (a cafe: drink, hot or iced, size, here or to go, pay), raised one per
+    # partner line in the listed order; per_run draws a subset (the first goal always) so the runs differ
+    # a goal may be {"goal": "hot or iced", "says": ["ホット", "アイス"]}: words that settle it when he answers it early
+    gl = [x if isinstance(x, dict) else {"goal": x} for x in (a.get("goals") or [])]
+    gl = [x for x in gl if str(x.get("goal") or "").strip()][:8]
+    sc["goals"] = [str(x["goal"]).strip()[:100] for x in gl]
+    sc["goal_says"] = {str(x["goal"]).strip()[:100]: [str(w).strip() for w in (x.get("says") or []) if str(w).strip()][:12] for x in gl}
+    # and "ask": the clerk's question for it, said as written (the 12B writer drifts to the size question)
+    sc["goal_ask"] = {str(x["goal"]).strip()[:100]: [str(x["ask"]).strip()[:60], str(x.get("ask_en") or "").strip()[:120]] for x in gl if str(x.get("ask") or "").strip()}
+    sc["per_run"] = num("per_run", 1, 8, len(sc["goals"]) or 1)
+    if sc["goals"] and not sc["goal"]:
+        sc["goal"] = "; ".join(sc["goals"])[:200]
+    sc["id"] = hashlib.sha1(f"{sc['situation']}|{sc['goal']}|{sc['opening']}".encode()).hexdigest()[:10]
+    sc["runs"] = sc["repeat"] + (1 if sc["vary"] else 0)
+    G, n = sc["goals"], min(sc["per_run"], len(sc["goals"]))
+    sc["seed"] = str(a.get("seed") or "")[:40]  # #183: the plan step, so a scene repeated in a later plan varies its later runs
+    sd = f"{sc['id']}|{sc['seed']}" if sc["seed"] else sc["id"]
+    # #183: after the first run (the first n goals, in order), each run raises the goals raised least so far; the seed breaks
+    # ties (12-17: a sampled run could repeat the first one exactly, and runs 2-3 of 17a's cafe were the same set)
+    used, rg = {g: 0 for g in G}, []
+    for k in range(sc["runs"] if G else 0):
+        if k == 0 or n >= len(G):
+            pick = list(range(min(n, len(G))))
+        else:
+            rnd = random.Random(f"{sd}|{k}")
+            last = set(rg[-1]) if rg else set()
+            rest = sorted(range(1, len(G)), key=lambda i: (used[G[i]], G[i] in last, rnd.random()))
+            pick = [0] + sorted(rest[:n - 1])
+        for i in pick:
+            used[G[i]] += 1
+        rg.append([G[i] for i in pick])
+    sc["run_goals"] = rg
+    if G and sc["vary"]:  # #179: the varied run's surprise is one more small goal, raised on its own line before the last
+        for k in range(sc["repeat"], sc["runs"]):
+            rg = sc["run_goals"][k]
+            rg.insert(max(1, len(rg) - 1), ("surprise: " + sc["vary"])[:100])
+    sc["budgets"] = [round(sc["seconds"] * SCENE_SHRINK[min(k, len(SCENE_SHRINK) - 1)]) for k in range(sc["repeat"])] + ([sc["seconds"]] if sc["vary"] else [])
+    return sc
+
+
+def _scene_line(ja: str, en: str, kind: str, goal: bool = False, by: str = "model", why: str = "") -> dict:
+    return {"ja": ja, "en": en, "ruby": _ruby(ja), "kind": kind, "goal_reached": goal, "by": by, "why": why}
+
+
+SCENE_JUDGE_SCHEMA = {"type": "object", "properties": {
+    "understood": {"type": "boolean"}, "unclear": S,
+    "targets": {"type": "array", "items": {"type": "object", "properties": {"target": S, "said": S,
+                "status": {"type": "string", "enum": ["right", "wrong", "absent"]}}, "required": ["target", "said", "status"]}},
+    "goal_reached": {"type": "boolean"}, "why": S}, "required": ["understood", "unclear", "targets", "goal_reached", "why"]}
+
+
+def _scene_slot(t, heard: str):
+    """A slot target {"after": "コーヒー", "form": "を"}, checked in code: what follows the word in the heard line. None for a
+    free-text target (the model judges those; a 12B model misquotes what was said, so slots are the reliable kind)."""
+    if not (isinstance(t, dict) and t.get("after") and t.get("form")):
+        return None
+    name = f"{t['after']}{t['form']}"
+    k = heard.find(str(t["after"]))
+    if k < 0:
+        return {"target": name, "said": "", "status": "absent", "by": "code"}
+    rest = re.sub(r"^[\s、。]+", "", heard[k + len(str(t["after"])):])
+    # #175: only a particle after the word fills the slot (12-16: です, お願い and nothing at all were each echoed back as a
+    # wrong particle, 「コーヒーで？」 「コーヒーお？」); a word with no particle is absent, never wrong
+    nx = None
+    try:  # the token after the word, read in the whole line (alone, 「でお願い」 reads で as a copula)
+        at, end = 0, len(heard) - len(rest)
+        for x in tokens(heard):
+            s = x.get("s", "")
+            j = heard.find(s, at) if s else -1
+            if j < 0:
+                break
+            at = j + len(s)
+            if j >= end and s.strip(" \u3000、。"):
+                nx = x
+                break
+    except Exception:  # noqa: BLE001
+        nx = None
+    if not nx or nx.get("pos") != "助詞":
+        return {"target": name, "said": str(t["after"]), "status": "absent", "by": "code"}
+    said = nx["s"]
+    return {"target": name, "said": f"{t['after']}{said}", "status": "right" if said == str(t["form"]) else "wrong", "by": "code"}
+
+
+SCENE_JUDGE_GOALS_SCHEMA = {**SCENE_JUDGE_SCHEMA, "properties": {**SCENE_JUDGE_SCHEMA["properties"], "handled": {"type": "array", "items": {"type": "integer"}}},
+                            "required": SCENE_JUDGE_SCHEMA["required"] + ["handled"]}
+
+
+def _scene_judge(sc: dict, hist: str, heard: str, heard_en: str, open_goals: list = None) -> dict:
+    """One look at the learner's line: understood? each target right / wrong / absent? goal reached? {} when the model fails.
+    #176: with open_goals, also which of them (numbered from 1) this line settles."""
+    tg = "\n".join(f"- {t if isinstance(t, str) else json.dumps(t, ensure_ascii=False)}" for t in sc["targets"]) or "(none)"
+    q = (f"Scene: {sc['situation']} ({sc['situation_en']}). Partner: {sc['partner_role']}. Learner: {sc['his_role']}.\n"
+         f"The learner's goal: {sc['goal']}\nThe exchange so far:\n{hist}\n\nThe learner just said (speech recognition): \u300c{heard}\u300d"
+         + (f"\nAn English reading of the same audio: {heard_en}" if heard_en else "")
+         + f"\n\nTargets:\n{tg}\n\nJudge strictly:\n"
+         "- understood: could a Japanese clerk tell what the learner wants from this line alone plus the exchange? If a key word is "
+         "missing or garbled, false, and name the unclear part in unclear.\n"
+         "- targets: for EACH target, quote what the learner said in that slot (said) and give status: right, wrong (a different or "
+         "wrong form in that slot, e.g. が or に where を belongs), or absent (the line has no such slot). A wrong particle "
+         "is wrong even when the meaning still comes through. If this line has no place for the target at all (a different "
+         "request, another word), the status is absent, never wrong.\n"
+         "- goal_reached: true once everything in the goal has been done in the exchange, counting this line. A request that "
+         "finishes the last part of the goal (for example choosing how to pay) counts as done.")
+    if open_goals:
+        q += ("\n- handled: the numbers of these open goals that this line settles (it answers what was asked, or states the "
+              "choice, even in very simple words or without particles). A goal is settled only by words that state it: naming a drink "
+              "settles the drink (and hot or iced if it says ホット or アイス), never the size, where to drink it or how to pay. Never "
+              "infer a choice that was not said. A goal the line does not touch is not handled. "
+              "Open goals:\n" + "\n".join(f"{i + 1}. {g}" for i, g in enumerate(open_goals)))
+    try:
+        j = llm("You judge one line a beginner said in a rehearsed exchange. Answer only with JSON.", q,
+                SCENE_JUDGE_GOALS_SCHEMA if open_goals else SCENE_JUDGE_SCHEMA, temperature=0.1, tries=1)
+        return j if isinstance(j, dict) and "understood" in j else {}
+    except Exception:  # noqa: BLE001
+        log.warning("scene: judge failed")
+        return {}
+
+
+def _scene_goals(g) -> list:
+    """#176: the run's goals as the page carries them: [{goal, status: open | handled | after_askback, asked}]."""
+    out = []
+    for x in (g or [])[:8]:
+        x = x if isinstance(x, dict) else {"goal": str(x)}
+        if str(x.get("goal") or "").strip():
+            st = x.get("status") if x.get("status") in ("open", "handled", "after_askback") else "open"
+            out.append({"goal": str(x["goal"]).strip()[:100], "status": st, "asked": bool(x.get("asked"))})
+    return out
+
+
+def _scene_goal_turn(sc: dict, ask: str, hist: str, heard: str, heard_en: str, gs: list) -> dict:
+    """#176: one partner line in a run of several small goals. The judge says which open goals his line settled; the
+    line then raises the next open goal (one question), asks back, prompts on a slot, or closes when none is left."""
+    openi = [i for i, g in enumerate(gs) if g["status"] == "open"]
+    jd = {}
+    for _ in range(2):
+        jd = _scene_judge(sc, hist, heard, heard_en, [gs[i]["goal"] for i in openi])
+        if jd:
+            break
+    if not jd:
+        return {"error": "the partner could not judge that line"}
+    slots = [_scene_slot(t, heard) for t in sc["targets"]]
+    if any(slots):
+        free = [x for t, x in zip(sc["targets"], jd.get("targets") or []) if _scene_slot(t, heard) is None]
+        jd["targets"] = [s for s in slots if s] + free
+    wrong = [t for t in jd.get("targets") or [] if t.get("status") == "wrong"]
+    cur = openi[0] if openi else None
+    if not jd.get("understood"):
+        if cur is not None:
+            gs[cur]["asked"] = True
+        kind, note = "askback", (f" Unclear part: {jd.get('unclear')}." if jd.get("unclear") else "")
+    else:
+        # #179: the judge (12B) credits goals from a drink order alone (dry cafe test: size, here or to go). A line settles
+        # the goal just raised; a later one only when one of its own words was said (the goal's "says").
+        says = sc.get("goal_says") or {}
+        for n in jd.get("handled") or []:
+            if isinstance(n, int) and 1 <= n <= len(openi):
+                g = gs[openi[n - 1]]
+                if openi[n - 1] != cur and not any(w in heard for w in says.get(g["goal"]) or []):
+                    continue
+                g["status"] = "after_askback" if g["asked"] else "handled"
+        left = [g for g in gs if g["status"] == "open"]
+        if wrong:
+            kind, note = "prompt", ""
+        elif not left:
+            kind, note = "close", " Every goal is done: close the exchange in one short line (thanks, here you are), with no question in it."
+        else:
+            moved = cur is None or gs[cur]["status"] != "open"
+            later = [g["goal"] for g in left[1:]]
+            fixed = (sc.get("goal_ask") or {}).get(left[0]["goal"]) if moved else None
+            if fixed:  # the plan's own question for this goal
+                out = _scene_line(fixed[0], fixed[1], "reply", by="plan", why=f"goal: {left[0]['goal']}")
+                out.update(understood=True, judge=jd, goals=gs)
+                return out
+            nxt = re.sub(r"^surprise:\s*", "", left[0]["goal"])
+            kind, note = "reply", (f" Next, raise this one thing, as ONE short question: {nxt}. Do not ask about anything "
+                                   f"else{(' (not yet: ' + ', '.join(later) + ')') if later else ''}; nothing outside this list." if moved else
+                                   f" The learner has not settled this yet: {left[0]['goal']}. Reply to what they said, then ask about it again, simply.")
+    if kind == "prompt" and wrong[0].get("by") == "code":
+        said = wrong[0].get("said") or ""
+        out = _scene_line(f"すみません、{said}？", f"Sorry, {said}?", "prompt", by="rule", why=f"slot {wrong[0].get('target')}: heard {said}")
+        out.update(understood=True, judge=jd, goals=gs)
+        return out
+    ask += (f"\n\nA judge already decided: kind = \"{kind}\"." + note
+            + (f" The slip to prompt on: {wrong[0].get('target')} (they said: {wrong[0].get('said')}). Point at the slot, never say the right form." if kind == "prompt" else "")
+            + " Ask at most one question in your line. Write that line.")
+    for attempt in range(2):
+        try:
+            j = llm("You play one side of a short everyday exchange in Japan, for a beginner rehearsing it. Answer only with JSON.",
+                    ask, SCENE_SCHEMA, temperature=0.4 + 0.2 * attempt, tries=1)
+            ja = (j.get("ja") or "").strip()
+            en = (j.get("en") or "").strip()
+            qs = re.findall(r"[^。？?！!]*[？?]", ja)
+            if len(qs) >= 2:  # #179: one question a line (dry cafe test: 「サイズは…？あと、ポイントカードは…？」)
+                if attempt == 0:
+                    ask += f"\nYour line asked {len(qs)} things. Ask only about the one named above, in one question."
+                    continue
+                ja, en = qs[-1].strip("、 "), ""
+            if 1 <= len(ja) <= 70:
+                out = _scene_line(ja, en, kind, kind == "close", why=str(j.get("why") or "")[:200])
+                out.update(understood=bool(jd.get("understood")), judge=jd, goals=gs)
+                return out
+        except Exception:  # noqa: BLE001
+            log.warning("scene: model failed")
+    return {"error": "the partner could not answer"}
+
+
+def scene_turn(d: dict) -> dict:
+    """The partner's next line. d: scene, history [{who, ja}], heard (his line, Whisper), heard_en, vary, start."""
+    sc = scene_args(d.get("scene"))
+    vary = bool(d.get("vary")) and bool(sc["vary"])
+    role = f"Scene: {sc['situation']}\nYou are: {sc['partner_role']}. The learner is: {sc['his_role']}.\nThe learner's goal: {sc['goal']}.\n"
+    if d.get("start"):
+        if not vary or not ollama_up():
+            return _scene_line(sc["opening"], sc["opening_en"], "reply", by="plan")
+        try:
+            j = llm("You write one line of an everyday exchange in Japan. Answer only with JSON.",
+                    role + f"Your usual opening line: {sc['opening']}\nSay the same thing in different words, as a real person might "
+                    f"(at most 40 characters, polite everyday Japanese). {sc['vary']}\n" + ("Ask ONE question only: anything else the variation adds comes in a later line.\n" if sc.get("goals") else "") + "Give its English meaning too.",
+                    TALK_AIM_SCHEMA, temperature=0.7, tries=1)
+            ja = (j.get("ja") or "").strip()
+            if 2 <= len(ja) <= 60:
+                return _scene_line(ja, (j.get("en") or "").strip(), "reply", by="model")
+        except Exception:  # noqa: BLE001
+            log.warning("scene: varied opening failed")
+        return _scene_line(sc["opening"], sc["opening_en"], "reply", by="plan")
+    heard, heard_en = str(d.get("heard") or "")[:400], str(d.get("heard_en") or "")[:400]
+    nja = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", heard))
+    if nja < 1 or nja + len(re.findall(r"[A-Za-zＡ-Ｚａ-ｚ0-9０-９]", heard)) < 2:  # nothing Japanese came through: ask again, never smooth over
+        # (#179: 「Mで」 was asked back six times; a size letter beside one kana is an answer)
+        return _scene_line("すみません、もう一度お願いします。", "Sorry, once more please.", "askback", by="rule", why="no Japanese heard")
+    # #175: he asked for it again or slower (12-16: 「ゆっくりお願いします」 got 「コーヒーですか？」): the last line again, slowly
+    last = next((h for h in reversed(d.get("history") or []) if h.get("who") == "partner" and h.get("ja")), None)
+    if last and re.search(r"ゆっくり|もう一度|もういちど|もう一回|もういっかい", heard) and len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", heard)) <= 14:
+        out = _scene_line(str(last["ja"]), str(last.get("en") or ""), "repeat", by="rule", why="asked to hear it again")
+        out["slow"], out["understood"] = True, True
+        return out
+    if not ollama_up():
+        return {"error": "the partner needs the local model, which is not running"}
+    hist = "\n".join(f"{'you' if h.get('who') == 'partner' else 'learner'}: {str(h.get('ja', ''))[:120]}" for h in (d.get("history") or [])[-12:])
+    tg = json.dumps(sc["targets"], ensure_ascii=False) if sc["targets"] else "none"
+    ask = (role + ((f"This run is VARIED: {sc['vary']} Word your lines differently from before, and add one question the learner may not expect.\n"
+                    if not d.get("goals") else "This run is VARIED: word your lines differently from before.\n") if vary else "")
+           + f"The exchange so far:\n{hist}\n\nThe learner just said (speech recognition, it may mishear): 「{heard}」"
+           + (f"\nAn English reading of the same audio: {heard_en}" if heard_en else "") + "\n\nRules:\n"
+           "- You understand only Japanese, and only what was actually said. If you cannot tell what the learner means, or a key part "
+           "is missing or unclear, ask back about that part in short polite Japanese (「すみません、〜ですか？」, 「もう一度お願いします」). "
+           "Never guess generously; never answer as if you understood. kind = \"askback\".\n"
+           f"- Targets to watch: {tg}. If the learner gets one of these wrong, do NOT say the right form: prompt them to fix it by "
+           "pointing at the slot (for example 「駅に？駅で？」). kind = \"prompt\". Only for these targets; let every other mistake go "
+           "if you still understand.\n"
+           f"- Otherwise reply as {sc['partner_role']} would, moving the exchange on: ONE short line (at most 40 characters), polite "
+           "everyday Japanese, very common words. kind = \"reply\".\n"
+           "- When the learner's goal is reached, say one short closing line, goal_reached true, kind = \"close\".\n"
+           "- en: the English meaning of your line. why: one short English note on why you chose this kind.")
+    gs = _scene_goals(d.get("goals"))
+    if gs:
+        return _scene_goal_turn(sc, ask, hist, heard, heard_en, gs)
+    # #168 fix (model test 12-16: one call never prompted on a target slip and never closed): judge first, then write
+    # the line of the kind the judgement picks. The judge looks at targets and the goal one by one.
+    jd = _scene_judge(sc, hist, heard, heard_en)
+    slots = [_scene_slot(t, heard) for t in sc["targets"]]
+    if jd and any(slots):
+        free = [x for t, x in zip(sc["targets"], jd.get("targets") or []) if _scene_slot(t, heard) is None]
+        jd["targets"] = [s for s in slots if s] + free
+    if jd:
+        wrong = [t for t in jd.get("targets") or [] if t.get("status") == "wrong"]
+        kind = ("askback" if not jd.get("understood") else "prompt" if wrong else "close" if jd.get("goal_reached") else "reply")
+        if kind == "prompt" and wrong[0].get("by") == "code":  # his own slip echoed as a question: the right form is never said
+            said = wrong[0].get("said") or ""
+            out = _scene_line(f"すみません、{said}？", f"Sorry, {said}?", "prompt", by="rule", why=f"slot {wrong[0].get('target')}: heard {said}")
+            out["understood"], out["judge"] = True, jd
+            return out
+        ask += (f"\n\nA judge already decided: kind = \"{kind}\"." + (f" The slip to prompt on: {wrong[0].get('target')} (they said: {wrong[0].get('said')}). Point at the slot, never say the right form." if kind == "prompt" else "")
+                + (f" Unclear part: {jd.get('unclear')}." if kind == "askback" and jd.get("unclear") else "") + " Write that line.")
+    for attempt in range(2):
+        try:
+            j = llm("You play one side of a short everyday exchange in Japan, for a beginner rehearsing it. Answer only with JSON.",
+                    ask, SCENE_SCHEMA, temperature=0.4 + 0.2 * attempt, tries=1)
+            ja = (j.get("ja") or "").strip()
+            if 1 <= len(ja) <= 70 and j.get("kind") in ("reply", "askback", "prompt", "close"):
+                k = kind if jd else j["kind"]
+                out = _scene_line(ja, (j.get("en") or "").strip(), k, k == "close" or (not jd and bool(j.get("goal_reached"))),
+                                  why=str(j.get("why") or "")[:200])
+                out["understood"] = bool(jd.get("understood")) if jd else bool(j.get("understood"))
+                if jd:
+                    out["judge"] = jd
+                return out
+            log.info("scene: bad line (%s), again", ja[:40])
+        except Exception:  # noqa: BLE001
+            log.warning("scene: model failed")
+    return {"error": "the partner could not answer"}
+
+
+REVIEW_NEIGHBOURS = os.path.join(HERE, "content", "ja", "review_neighbours.json")
+
+
+def review_neighbour(d: dict) -> dict:
+    """#171: one easy Japanese word next to a review word (near in meaning, its opposite, or what it is part of): the
+    review's second rung, in place of the model's English riddles. Written once by the local model, checked (never the
+    word, its kanji or its reading), kept in content/ja/review_neighbours.json for every learner."""
+    ja = str(d.get("ja") or "").strip("〜~～ ")[:20]
+    if not ja:
+        return {}
+    cache = load_json(REVIEW_NEIGHBOURS, None) or {}
+    if isinstance(cache.get(ja), dict):
+        return {} if cache[ja].get("none") else cache[ja]
+    if not ollama_up():
+        return {}
+    sch = {"type": "object", "properties": {"ja": S, "kind": {"type": "string", "enum": ["near", "opposite", "part of"]}, "en": S},
+           "required": ["ja", "kind", "en"]}
+    rd = hira(str(d.get("reading") or ""))
+    q = (f"Word: {ja}" + (f" (read {rd})" if rd else "") + (f", meaning: {str(d.get('en'))[:80]}" if d.get("en") else "")
+         + (f"\nIn this sentence: {str(d.get('sentence'))[:200]}" if d.get("sentence") else "")
+         + "\n\nGive ONE very easy, very common Japanese word (at most 6 characters) that a beginner already knows and that sits "
+           "next to this word: nearly the same meaning (near), its opposite (opposite), or the bigger thing it is part of "
+           "(part of). Never the word itself, none of its kanji, never a word that contains it. Write it as a beginner reads "
+           "it: kana, or only the most basic kanji. en: its English, for the record.")
+    kanji = {c for c in ja if KANJI.search(c)}
+    for t in (0.2, 0.6):
+        try:
+            j = llm("You help a beginner of Japanese recall a word from an easier word next to it. Answer only with JSON.", q, sch,
+                    temperature=t, tries=1)
+        except Exception:  # noqa: BLE001
+            continue
+        w = str(j.get("ja") or "").strip("「」 。")
+        kind = j.get("kind") if j.get("kind") in ("near", "opposite", "part of") else "near"
+        # a second look, cold (model test 12-16: 潤 -> かわ "river", 確に -> いいえ, 色 "part of" 赤): kept only if it holds
+        try:
+            ck = llm("You check one claim about Japanese words. Answer only with JSON.",
+                     f"「{ja}」" + (f" ({str(d.get('en'))[:60]})" if d.get("en") else "") + f" and 「{w}」"
+                     + (f" ({str(j.get('en'))[:40]})" if j.get("en") else "") + ". Claim: in everyday Japanese these two words are closely "
+                     "related in meaning (nearly the same, opposites, or one belongs with the other, as 頬 with 顔 or 冷たい with "
+                     "あつい), so the second could help a learner recall the first. holds: true or false.",
+                     {"type": "object", "properties": {"holds": {"type": "boolean"}}, "required": ["holds"]}, temperature=0, tries=1)
+        except Exception:  # noqa: BLE001
+            ck = {}
+        if not ck.get("holds"):
+            log.info("neighbour %s -> %s (%s) refused on the second look", ja, w, kind)
+            continue
+        if (1 <= len(w) <= 8 and re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fffー]+", w) and not (kanji & set(w))
+                and ja not in w and w not in ja and not (rd and (rd in hira(w) or hira(w) in rd))):
+            out = {"ja": w, "kind": kind, "en": str(j.get("en") or "")[:60], "by": MODEL, "checked": True}
+            with lock:
+                c2 = load_json(REVIEW_NEIGHBOURS, None) or {}
+                c2[ja] = out
+                save_json(REVIEW_NEIGHBOURS, c2)
+            return out
+    with lock:  # none that holds: kept too, so the review doesn't wait on the model for it again (delete the row to retry)
+        c2 = load_json(REVIEW_NEIGHBOURS, None) or {}
+        c2[ja] = {"none": True, "by": MODEL}
+        save_json(REVIEW_NEIGHBOURS, c2)
+    return {}
+
+
+# ---- #172: "Talk it out" (to_build 19). He talks 30-120 s to one prompt: no partner, no score, several in a row. Each
+# ramble is kept for the Tutor chat to read in batches: the audio, Whisper's own reading (no prompt, no earlier text,
+# temperature 0: the un-primed pass), the reading with the pauses written in place, the #169 measures and the restarts.
+RAMBLE_JSON = os.path.join(HERE, "content", "ja", "ramble.json")
+RAMBLE_JA = re.compile("[\u3040-\u30ff\u3400-\u9fff]")
+RAMBLE_GAP = 0.4  # s: a gap between written words this much louder than silence = sound Whisper did not write (えーと, a mumble)
+
+
+def ramble_file(d: dict) -> str:
+    return os.path.join(talk_dir(d), "ramble.jsonl")
+
+
+def ramble_args(a) -> dict:
+    """A plan step's ramble: prompts ([{ja, en}] or strings) or the default list, how many to keep, seconds each."""
+    a = a if isinstance(a, dict) else {}
+    ps = [p if isinstance(p, dict) else {"ja": str(p)} for p in (a.get("prompts") or [])]
+    if not ps:
+        ps = load_json(RAMBLE_JSON, {}).get("prompts") or []
+    ps = [{"ja": str(p.get("ja") or "")[:200], "en": str(p.get("en") or "")[:200], "group": str(p.get("group") or "")[:60]}
+          for p in ps if p.get("ja")]
+    for p in ps:
+        p["id"], p["ruby"] = hashlib.sha1(p["ja"].encode()).hexdigest()[:8], _ruby(p["ja"])
+    n = a.get("n")
+    return {"prompts": ps, "n": max(1, min(10, int(n))) if str(n or "").isdigit() else min(3, len(ps) or 3),
+            "seconds": max(30, min(150, int(a.get("seconds") or 90))) if str(a.get("seconds") or 90).isdigit() else 90}
+
+
+RAMBLE_MINE = "自分の · mine"
+
+
+def ramble_mine_file(d: dict) -> str:
+    return os.path.join(talk_dir(d), "ramble_prompts.json")
+
+
+def ramble_browse(d: dict, mine: list = None) -> dict:
+    """#176 (to_build 22): every prompt for free Talk it out, grouped (the shared list, then his own), with how many times
+    each was talked about."""
+    a = ramble_args({})
+    if mine is None:
+        mine = [x for x in load_json(ramble_mine_file(d), []) or [] if isinstance(x, dict) and x.get("ja")]
+    for x in mine:
+        a["prompts"].append({"ja": x["ja"][:200], "en": str(x.get("en") or "")[:200], "group": RAMBLE_MINE, "mine": True,
+                             "id": hashlib.sha1(x["ja"].encode()).hexdigest()[:8], "ruby": _ruby(x["ja"][:200])})
+    done = collections.Counter(str((r.get("prompt") or {}).get("id")) for r in _jsonl(ramble_file(d)) if r.get("spoke"))
+    for x in a["prompts"]:
+        x["done"] = done.get(x["id"], 0)
+    return a
+
+
+def ramble_mine_edit(d: dict) -> dict:
+    """Add {ja, en} to his own prompts, or remove {remove: id}. His file, never the shared list."""
+    fn = ramble_mine_file(d)
+    mine = [x for x in load_json(fn, []) or [] if isinstance(x, dict) and x.get("ja")]
+    if d.get("remove"):
+        mine = [x for x in mine if hashlib.sha1(x["ja"].encode()).hexdigest()[:8] != str(d["remove"])]
+    else:
+        ja = re.sub(r"\s+", " ", str(d.get("ja") or "")).strip()[:200]
+        if not ja:
+            return {"error": "Type the prompt first."}
+        if not any(x["ja"] == ja for x in mine):
+            mine.append({"ja": ja, "en": str(d.get("en") or "").strip()[:200], "at": dt.datetime.now().isoformat(timespec="seconds")})
+    if not (d.get("dry") or sim_run()):
+        os.makedirs(talk_dir(d), exist_ok=True)
+        with lock:
+            with open(fn, "w", encoding="utf-8") as f:
+                json.dump(mine, f, ensure_ascii=False, indent=1)
+    return {"ok": True, **ramble_browse(d, mine)}
+
+
+# ---------------------------------------------------------------- clerk lines at full speed (#182, to_build 23.1)
+# JOURNEY.md P1/P6: in Japan the clerk speaks at full speed, in keigo, once. A line plays at 1.0x (VOICEVOX, no text);
+# he says (or types) what it meant; the local model scores it on the line's gist: caught / partly / missed. Missed or
+# partly: one slower hearing, a second answer, then the text. Test items: the page never lists them, before or after.
+SERVICE_JSON = os.path.join(HERE, "content", "ja", "service_lines.json")
+CLERK_SCHEMA = {"type": "object", "properties": {"verdict": {"type": "string", "enum": ["caught", "partly", "missed"]}, "why": S},
+                "required": ["verdict", "why"]}
+
+
+def clerk_file(d: dict) -> str:
+    return os.path.join(LEARNERS, *learner(d), "clerk_lines.jsonl")
+
+
+def clerk_args(a) -> dict:
+    a = a if isinstance(a, dict) else {}
+    n = a.get("n")
+    sc = a.get("scenes") if isinstance(a.get("scenes"), list) else []
+    return {"n": max(1, min(32, int(n))) if str(n or "").isdigit() else 8, "scenes": [str(x) for x in sc][:12],
+            "slow": max(0.5, min(0.95, float(a.get("slow") or 0.7)))}
+
+
+def clerk_done(d: dict, plan: str, step) -> int:
+    return len({r.get("id") for r in _jsonl(clerk_file(d)) if r.get("plan") == plan and str(r.get("step")) == str(step)})
+
+
+def clerk_items(d: dict, a: dict, plan: str = "", step=None, eased: bool = False) -> list:
+    """n lines: never heard first, then the longest ago; none twice in a day; those this step already has come off."""
+    L = [x for x in (load_json(SERVICE_JSON, {}) or {}).get("lines") or [] if x.get("id") and x.get("ja")]
+    if a.get("scenes"):
+        L = [x for x in L if x.get("scene") in a["scenes"]]
+    rows = _jsonl(clerk_file(d))
+    last = {}
+    for r in rows:
+        last[r.get("id")] = max(last.get(r.get("id"), ""), r.get("at", ""))
+    have = {r.get("id") for r in rows if plan and r.get("plan") == plan and str(r.get("step")) == str(step)}
+    today = day_of()
+    if eased:  # #188: tired = lines he has caught at full speed (replays, high success); never-heard ones wait
+        caught = {r.get("id") for r in rows if r.get("first") == "caught"}
+        L = [x for x in L if x["id"] not in have and x["id"] in caught]
+    else:
+        L = [x for x in L if x["id"] not in have and not str(last.get(x["id"], "")).startswith(today)]
+    L.sort(key=lambda x: (last.get(x["id"], ""), x["id"]))
+    by = {}
+    for x in L:  # #183: one from each scene in turn, never heard first within a scene, then the longest ago (12-17: 8 lines
+        by.setdefault(x.get("scene"), []).append(x)  # from café + konbini + pay were all café + konbini, in id order)
+    L = [q[k] for k in range(max(map(len, by.values()), default=0)) for q in by.values() if k < len(q)]
+    want = max(0, a["n"] - len(have))
+    return [{k: x.get(k) for k in ("id", "scene", "ja", "kana", "en", "gist", "keigo")} for x in L[:want]]
+
+
+def clerk_wav(d: dict):
+    """The line in VOICEVOX at a rate (1.0 = full speed), cached in data/tts. -> wav bytes or None."""
+    text = str(d.get("text") or "").strip()[:120]
+    rate = max(0.5, min(1.5, float(d.get("rate") or 1.0)))
+    if not text or not vv_up():
+        return None
+    fn = os.path.join(HERE, "data", "tts", "clerk-" + hashlib.sha1(f"{text}|{rate}|{VV_SPEAKER}".encode()).hexdigest()[:16] + ".wav")
+    if os.path.exists(fn):
+        return open(fn, "rb").read()
+    q = json.loads(_vv("/audio_query", {"text": text, "speaker": VV_SPEAKER}, {}))
+    q.update({"speedScale": rate, "outputSamplingRate": 24000, "outputStereo": False})
+    wav = _vv("/synthesis", {"speaker": VV_SPEAKER}, q, timeout=60)
+    os.makedirs(os.path.dirname(fn), exist_ok=True)
+    with open(fn, "wb") as f:
+        f.write(wav)
+    return wav
+
+
+def clerk_judge(d: dict) -> dict:
+    """His answer (wav: English or Japanese, or typed; idk = he said he didn't know) against the line's gist."""
+    it = next((x for x in (load_json(SERVICE_JSON, {}) or {}).get("lines") or [] if x.get("id") == d.get("id")), None)
+    if not it:
+        return {"error": "no such line"}
+    if d.get("idk"):
+        return {"verdict": "missed", "said": "", "by": "idk"}
+    said = str(d.get("typed") or "").strip()[:300]
+    if not said and d.get("wav"):
+        st = hear_state()
+        if not st or not st.get("ready"):
+            if not st:
+                hear_start()
+            return {"error": (st or {}).get("error") or "local listening is starting"}
+        req = urllib.request.Request(HEAR + "/", json.dumps({"wav": d["wav"], "lang": "en", "both": True}).encode(), {"Content-Type": "application/json"})
+        r = json.loads(urllib.request.urlopen(req, timeout=30).read())
+        if r.get("error"):
+            return {"error": r["error"]}
+        en, ja = cleaned_reading((r.get("en") or {}).get("text", "")), cleaned_reading((r.get("ja") or {}).get("text", ""))
+        said = en or ja
+    if not said:
+        return {"verdict": "missed", "said": "", "by": "silent"}
+    q = (f"A clerk in Japan said: 「{it['ja']}」 ({it.get('en', '')}).\nWhat counts as understood (the gist): {it.get('gist', '')}\n"
+         f"A beginner heard it once at full speed and said what it meant: '{said}' (speech recognition, may be rough; may be "
+         "in Japanese).\nverdict: caught = he got the gist (wording doesn't matter; a short answer that carries it counts); "
+         "partly = part of it (the topic but not what was asked or offered, or the wrong half); missed = not the gist, or a "
+         "guess with nothing of it. why: one short English line.")
+    try:
+        j = llm("You score a listening answer by meaning only. Answer only with JSON.", q, CLERK_SCHEMA, temperature=0.1, tries=1)
+        if j.get("verdict") in ("caught", "partly", "missed"):
+            return {"verdict": j["verdict"], "said": said, "why": str(j.get("why") or "")[:200], "by": "model"}
+    except Exception:  # noqa: BLE001
+        log.warning("clerk: judge failed")
+    v = meaning_judge(said, [it.get("gist", ""), it.get("en", "")])
+    return {"verdict": "partly" if v == "match" else "missed", "said": said, "by": "words", "why": "the model was not there: shared words only"}
+
+
+def clerk_save(d: dict) -> dict:
+    it = next((x for x in (load_json(SERVICE_JSON, {}) or {}).get("lines") or [] if x.get("id") == d.get("id")), None)
+    if not it:
+        return {"error": "no such line"}
+    tries = [{"speed": float(t.get("speed") or 1.0), "verdict": str(t.get("verdict") or "")[:10], "said": str(t.get("said") or "")[:300],
+              "latency": t.get("latency"), "by": str(t.get("by") or "")[:10], "why": str(t.get("why") or "")[:200]}
+             for t in (d.get("tries") or [])[:3] if isinstance(t, dict)]
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "plan": str(d.get("plan") or ""), "step": d.get("step"),
+           "id": it["id"], "scene": it.get("scene"), "keigo": it.get("keigo"), "tries": tries,
+           "first": tries[0]["verdict"] if tries else "", "final": tries[-1]["verdict"] if tries else ""}
+    row.update(eased_tag(d))  # #188
+    if d.get("dry") or sim_run():
+        return {"ok": True, "dry": True, "row": row}
+    with lock:
+        with open(clerk_file(d), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return {"ok": True}
+
+
+def clerk_lines(rows: list) -> list:
+    """For the Tutor chat's read of the day: each line's tries, at which speed, how fast."""
+    return [f"- clerk line {r.get('id')} ({r.get('scene')}{', keigo' if r.get('keigo') else ''}): "
+            + " → ".join(f"{t.get('speed')}x {t.get('verdict')} ({t.get('latency')} s; said: {t.get('said')})" for t in r.get("tries") or [])
+            for r in rows]
+
+
+def scene_eased(d: dict, a: dict, sc: dict, seed: str) -> dict:
+    """#188: the goals he has handled in this scene come first (the opening's goal stays first), two a run."""
+    handled = {g.get("goal") for r in _jsonl(scene_file(d)) if r.get("scene") == sc.get("id")
+               for g in r.get("goals") or [] if g.get("status") in ("handled", "after_askback")}
+    gl = [x if isinstance(x, dict) else {"goal": x} for x in (a.get("goals") or [])]
+    if len(gl) < 2:
+        return sc
+    gl = gl[:1] + sorted(gl[1:], key=lambda x: str(x.get("goal", "")).strip()[:100] not in handled)
+    out = scene_args({**a, "goals": gl, "per_run": 2, "seed": seed})
+    out["eased"], out["id"] = True, sc["id"]  # the same scene: its rows stay together
+    return out
+
+
+def ramble_eased(d: dict, ra: dict) -> dict:
+    """#188: prompts he has already talked to, most recent first (a repeat, not a new one); none yet = as planned."""
+    seen, done = set(), []
+    for r in reversed(_jsonl(ramble_file(d))):
+        pr = r.get("prompt") or {}
+        if pr.get("ja") and pr["ja"] not in seen:
+            seen.add(pr["ja"])
+            done.append({"ja": pr["ja"], "en": pr.get("en", ""), "group": pr.get("group", ""),
+                         "id": hashlib.sha1(pr["ja"].encode()).hexdigest()[:8], "ruby": _ruby(pr["ja"])})
+    return {**ra, "prompts": done[:max(3, ra.get("n") or 1)], "eased": True} if done else ra
+
+
+def ramble_done(d: dict, plan: str, step: int) -> int:
+    return sum(1 for r in _jsonl(ramble_file(d)) if r.get("plan") == plan and r.get("step") == step and r.get("spoke"))
+
+
+def ramble_clean(words: list) -> tuple:
+    """#180: Whisper's inventions out of a ramble's words, in place: a loop (どいどいどい… 200 characters, 12-16) becomes one
+    [loop どい×67] mark over its seconds, never his speech or ten "restarts"; a stock video line on silence (ご視聴ありがとう
+    ございました) is dropped. -> (words, dropped)."""
+    ws = [dict(w) for w in words if w.get("w")]
+    flat, at = "", []
+    for k, w in enumerate(ws):
+        at += [k] * len(w["w"]); flat += w["w"]
+    cut, dropped = set(), []
+    for s in _STOCK:
+        for m in re.finditer(re.escape(s), flat):
+            ks = set(at[m.start():m.end()])
+            cut |= ks
+            dropped.append({"kind": "stock", "text": s, "at": ws[min(ks)]["s"]})
+    loops = {}
+    for rx in (_LOOP_CH, _LOOP_RUN):
+        for m in rx.finditer(flat):
+            ks = sorted(set(at[m.start():m.end()]) - cut)
+            if not ks or any(k in loops or k in cut for k in ks):
+                continue
+            piece = m.group(1)
+            n = (m.end() - m.start()) // max(1, len(piece))
+            crumb = lambda k: 0 <= k < len(ws) and k not in cut and k not in loops and set(ws[k]["w"].strip()) <= set(piece)
+            while crumb(ks[0] - 1):  # its crumbs beside it (ど, いどい) are the same invention
+                ks.insert(0, ks[0] - 1); n += 1
+            while crumb(ks[-1] + 1):
+                ks.append(ks[-1] + 1); n += 1
+            loops[ks[0]] = {"w": f"[loop {piece}×{n}]", "s": ws[ks[0]]["s"], "e": ws[ks[-1]]["e"], "loop": True}
+            cut |= set(ks[1:]) | {ks[0]}
+            dropped.append({"kind": "loop", "text": piece, "times": n, "at": ws[ks[0]]["s"], "e": ws[ks[-1]]["e"]})
+    out = [loops[k] if k in loops else w for k, w in enumerate(ws) if k in loops or k not in cut]
+    return out, dropped
+
+
+def ramble_marked(words: list, pauses: list) -> tuple:
+    """The reading with the pauses written in place: カエル (0.8) たちの. A loudness pause goes where its middle falls among
+    the written words; a gap between words that held sound but no writing is [~0.9]. Then the restarts: a piece said
+    again after a pause (カエ (0.6) カエル) or straight away (のの, はたけはたけ), at the place it happens."""
+    ws = [w for w in words if w.get("w")]
+    if not ws:
+        return "", []
+    mid = lambda x: (x["s"] + x["e"]) / 2
+    marks = {}  # index of the word a mark goes before -> [text]
+    for p in pauses:
+        k = sum(1 for w in ws if mid(w) < mid(p))
+        if 0 < k < len(ws):
+            marks.setdefault(k, []).append(f"({p['e'] - p['s']:.1f})")
+    for k in range(1, len(ws)):
+        gap = ws[k]["s"] - ws[k - 1]["e"]
+        quiet = sum(max(0.0, min(p["e"], ws[k]["s"]) - max(p["s"], ws[k - 1]["e"])) for p in pauses)
+        if gap - quiet >= RAMBLE_GAP:
+            marks.setdefault(k, []).append(f"[~{gap - quiet:.1f}]")
+    out, flat = "", ""
+    talk = lambda w: "" if w.get("loop") else w["w"]  # a [loop] mark is shown, never read as his words below
+    for k, w in enumerate(ws):
+        if k in marks:
+            out += " " + " ".join(marks[k]) + " "
+        out += w["w"]
+    repairs = []
+    for k in marks:  # said again after a stop: the last 1-4 characters before it start what comes after
+        before = "".join(talk(w) for w in ws[:k])
+        after = "".join(talk(w) for w in ws[k:])
+        for n in (4, 3, 2, 1):
+            if len(before) >= n and after.startswith(before[-n:]) and RAMBLE_JA.search(before[-n:]):
+                repairs.append({"kind": "restart", "at": ws[k]["s"], "piece": before[-n:],
+                                "where": before[-8:] + " " + " ".join(marks[k]) + " " + after[:8]})
+                break
+    flat = "".join(talk(w) for w in ws)
+    for m in re.finditer(r"(.{2,6}?)\1", flat):  # straight away (some are real words: いろいろ, ちょっとちょっと; the reader decides)
+        if RAMBLE_JA.search(m.group(1)) and not any(x["piece"] == m.group(1) for x in repairs):  # a restart already has it
+            repairs.append({"kind": "repeat", "piece": m.group(1), "where": flat[max(0, m.start() - 6):m.end() + 6]})
+    return re.sub(r"\s{2,}", " ", out).strip(), repairs
+
+
+def ramble_save(d: dict) -> dict:
+    """d: wav (base64 16 kHz), prompt {ja, en, id}, plan, step, dry. -> {kept, seconds} (a dry run also gets the row)."""
+    st = hear_state()
+    if not st or not st.get("ready"):
+        if not st:
+            hear_start()
+        return {"error": (st or {}).get("error") or "local listening is starting"}
+    raw = base64.b64decode(d["wav"])
+    req = urllib.request.Request(HEAR + "/", json.dumps({"wav": d["wav"], "lang": "ja", "long": True, "only": "ja"}).encode(),
+                                 {"Content-Type": "application/json"})
+    r = json.loads(urllib.request.urlopen(req, timeout=180).read())
+    if r.get("error"):
+        return r
+    ja = r.get("ja") or {}
+    text = ja.get("text", "")
+    pz = _pauses(raw, FLUENCY_CUT)
+    cw, dropped = ramble_clean(ja.get("words") or [])
+    said = "".join(w["w"] for w in cw if not w.get("loop"))  # his words: no loop, no stock line
+    jaonly = LATIN_RUN.sub("", said)
+    m = speech_measures(raw, mora=len(say_kana(jaonly)) if jaonly.strip() else 0)
+    marked, repairs = ramble_marked(cw, pz["pauses"])
+    p = d.get("prompt") if isinstance(d.get("prompt"), dict) else {}
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "id": stamp, "plan": str(d.get("plan") or ""),
+           "step": d.get("step"), "prompt": {k: str(p.get(k) or "")[:200] for k in ("id", "ja", "en", "group")},
+           **({"continues": str(d["continues"])[:20]} if d.get("continues") else {}),  # #22: "Add more" to the same answer
+           "seconds": r.get("seconds"), "spoke": bool(m.get("spoke")) and bool(said.strip()),
+           "audio": f"talk/ramble/{stamp}.wav", "raw": text, "marked": marked, "repairs": repairs, "dropped": dropped, "measures": m,
+           "words": ja.get("words") or [], "whisper": {k: ja.get(k) for k in ("logprob", "no_speech", "looped") if ja.get(k) is not None},
+           "key": "marked: (0.8) = a silence of 0.8 s (>= 0.25 s, from the loudness); [~0.9] = 0.9 s of sound Whisper did not write "
+                  "(a filler, a mumble); [loop どい×67] = Whisper repeating itself over those seconds, not his speech; raw = Whisper's own "
+                  "reading, no prompt or earlier text, temperature 0 (loops and stock lines left in: see dropped)"}
+    row.update(eased_tag(d))  # #188
+    if d.get("dry") or sim_run():
+        return {"kept": False, "dry": True, "seconds": r.get("seconds"), "row": row, "id": stamp}
+    os.makedirs(os.path.join(talk_dir(d), "ramble"), exist_ok=True)
+    with open(os.path.join(talk_dir(d), "ramble", stamp + ".wav"), "wb") as f:
+        f.write(raw)
+    with open(ramble_file(d), "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    log.info("ramble kept %s: %.0f s, %d pauses, %d restarts", stamp, r.get("seconds") or 0, m.get("pauses", 0), len(repairs))
+    return {"kept": True, "seconds": r.get("seconds"), "spoke": row["spoke"], "id": stamp}
+
+
+# ---------------------------------------------------------------- field reports (#185, to_build 23.3, JOURNEY Stage B)
+# After an encounter in Japan: what happened, what they said, what he didn't catch. Any language, any length, from the
+# mic, a recording made elsewhere (the phone's own recorder, when the PC couldn't be reached), or typed. Read in both
+# languages, kept whole for the Tutor chat (talk/field.jsonl, and in the session return after his notes). Nothing scored.
+FIELD_PLACES = ["café", "restaurant", "konbini", "shop", "pay", "station", "hotel", "bar", "street", "other"]
+FIELD_CHUNK = 140  # s a reading: the listener's long cap is 150
+
+
+def field_file(d: dict) -> str:
+    return os.path.join(talk_dir(d), "field.jsonl")
+
+
+def field_hear(raw: bytes) -> dict:
+    """The whole recording read in pieces of FIELD_CHUNK s, as English and as Japanese. -> {en, ja, seconds} or {error}."""
+    import wave
+    w = wave.open(io.BytesIO(raw))
+    sr, frames = w.getframerate(), w.readframes(w.getnframes())
+    step = FIELD_CHUNK * sr * 2
+    cuts = list(range(0, len(frames), step))
+    if len(cuts) > 1 and len(frames) - cuts[-1] < 5 * sr * 2:  # a last scrap under 5 s goes with the piece before
+        cuts.pop()
+    out = {"en": [], "ja": [], "seconds": round(len(frames) / 2 / sr, 1)}
+    for k, c in enumerate(cuts):
+        piece = frames[c:cuts[k + 1] if k + 1 < len(cuts) else len(frames)]
+        bio = io.BytesIO()
+        with wave.open(bio, "wb") as o:
+            o.setnchannels(1); o.setsampwidth(2); o.setframerate(sr); o.writeframes(piece)
+        body = {"wav": base64.b64encode(bio.getvalue()).decode(), "lang": "en", "both": True, "long": True}
+        req = urllib.request.Request(HEAR + "/", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        r = json.loads(urllib.request.urlopen(req, timeout=240).read())
+        if r.get("error"):
+            if r["error"] == "too short":
+                continue
+            return {"error": r["error"]}
+        for lang in ("en", "ja"):
+            out[lang].append(cleaned_reading((r.get(lang) or {}).get("text", "")))
+    return {"en": " ".join(x for x in out["en"] if x), "ja": "".join(out["ja"]), "seconds": out["seconds"]}
+
+
+def field_save(d: dict) -> dict:
+    """d: wav (base64 16 kHz) and/or typed; where (a place or ""), source (mic / file / typed), file (its name),
+    recorded (when the recording was made, for a file), continues (the report this adds to), dry."""
+    typed = str(d.get("typed") or "").strip()[:4000]
+    if not d.get("wav") and not typed:
+        return {"error": "nothing to keep"}
+    heard, raw = {}, None
+    if d.get("wav"):
+        st = hear_state()
+        if not st or not st.get("ready"):
+            if not st:
+                hear_start()
+            return {"error": (st or {}).get("error") or "local listening is starting"}
+        raw = base64.b64decode(d["wav"])
+        heard = field_hear(raw)
+        if heard.get("error"):
+            return heard
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "id": stamp,
+           "recorded": str(d.get("recorded") or "")[:25] or None, "where": str(d.get("where") or "")[:30],
+           "source": str(d.get("source") or ("typed" if not raw else "mic"))[:10], "file": str(d.get("file") or "")[:120] or None,
+           **({"continues": str(d["continues"])[:20]} if d.get("continues") else {}),
+           "seconds": heard.get("seconds"), "en": heard.get("en", ""), "ja": heard.get("ja", ""), "typed": typed,
+           **({"audio": f"talk/field/{stamp}.wav"} if raw else {}),
+           "key": "en / ja = the listener's reading of the whole recording as English and as Japanese (pieces of 140 s). In a "
+                  "mixed report the ja reading keeps the Japanese he quotes (in katakana or kanji) inside his English; the en "
+                  "reading drops or translates it; "
+                  "typed = his own words; recorded = when a recording brought in from elsewhere was made"}
+    if d.get("dry") or sim_run():
+        return {"kept": False, "dry": True, "row": row, "id": stamp}
+    os.makedirs(os.path.join(talk_dir(d), "field"), exist_ok=True)
+    if raw:
+        with open(os.path.join(talk_dir(d), "field", stamp + ".wav"), "wb") as f:
+            f.write(raw)
+    with lock:
+        with open(field_file(d), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    log.info("field report kept %s: %s s, %s", stamp, row["seconds"], row["source"])
+    pl, _, _ = plan_active(d, False)
+    if pl:
+        plan_write_return(d, pl, False)
+    return {"kept": True, "id": stamp, "row": row}
+
+
+# ---------------------------------------------------------------- one-tap feedback on a step (#186, to_build 25 B)
+# His words 12-16: "…". Every done screen asks
+# "How was that?": good / too easy / too hard / boring, one tap, nothing required, plus an optional voice note. Rows sit
+# beside the step in the session return. Separate from ✎ Note (anything, anywhere).
+FEEDBACK_CHOICES = ("good", "too easy", "too hard", "boring")
+
+
+def feedback_file(d: dict) -> str:
+    return os.path.join(LEARNERS, *learner(d), "feedback.jsonl")
+
+
+def feedback_save(d: dict) -> dict:
+    choice = str(d.get("choice") or "")
+    if choice and choice not in FEEDBACK_CHOICES:
+        return {"error": "unknown choice"}
+    if not choice and not d.get("wav"):
+        return {"error": "nothing to keep"}
+    heard, raw = {}, None
+    if d.get("wav"):
+        st = hear_state()
+        if not st or not st.get("ready"):
+            if not st:
+                hear_start()
+            return {"error": (st or {}).get("error") or "local listening is starting"}
+        raw = base64.b64decode(d["wav"])
+        heard = field_hear(raw)
+        if heard.get("error"):
+            return heard
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "id": stamp, "plan": str(d.get("plan") or ""),
+           "step": int(d["step"]) if str(d.get("step", "")).isdigit() else None, "block": str(d.get("block") or "")[:20],
+           "title": str(d.get("title") or "")[:100], "choice": choice,
+           **({"said_en": heard.get("en", ""), "said_ja": heard.get("ja", ""), "seconds": heard.get("seconds"),
+               "audio": f"talk/feedback/{stamp}.wav"} if raw else {})}
+    if d.get("dry") or sim_run():
+        return {"ok": True, "dry": True, "row": row}
+    if raw:
+        os.makedirs(os.path.join(talk_dir(d), "feedback"), exist_ok=True)
+        with open(os.path.join(talk_dir(d), "feedback", stamp + ".wav"), "wb") as f:
+            f.write(raw)
+    with lock:
+        with open(feedback_file(d), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    pl, _, _ = plan_active(d, False)
+    if pl:
+        plan_write_return(d, pl, False)
+    return {"ok": True, "row": row}
+
+
+def feedback_lines(rows: list, named: bool = False) -> list:
+    out = []
+    for r in rows:
+        said = r.get("said_en") or r.get("said_ja") or ""
+        out.append(f"- his feedback ({r['at'][11:16]}{', ' + (r.get('title') or r.get('block')) if named else ''}): "
+                   f"{r.get('choice') or 'no tap'}" + (f" · said: {said}" + (f" / as Japanese: {r['said_ja']}" if r.get('said_ja') and r.get('said_en') else "") if said else ""))
+    return out
+
+
+def field_lines(rows: list) -> list:
+    return [f"- field report {r['id']}{' (adds to ' + r['continues'] + ')' if r.get('continues') else ''}"
+            f" · {r.get('where') or 'no place'} · {r.get('source')}{', recorded ' + r['recorded'] if r.get('recorded') else ''}"
+            f"{', %.0f s' % r['seconds'] if r.get('seconds') else ''}"
+            + (f"\n  typed: {r['typed']}" if r.get("typed") else "") + (f"\n  heard as English: {r['en']}" if r.get("en") else "")
+            + (f"\n  heard as Japanese: {r['ja']}" if r.get("ja") else "") for r in rows]
+
+
+def ramble_lines(rows: list) -> list:
+    return [f"- ramble {r['id']} ({r.get('seconds', 0):.0f} s) to 「{r['prompt'].get('ja', '')}」: {r.get('marked', '')[:300]}"
+            + (f" · {len(r['repairs'])} restarts/repeats" if r.get("repairs") else "") for r in rows] + (
+        [f"- (rows with audio, raw reading, words and measures: {os.path.join('talk', 'ramble.jsonl')} in the learner's folder)"] if rows else [])
+
+
+def scene_file(d: dict) -> str:
+    return os.path.join(talk_dir(d), "scene.jsonl")
+
+
+def scene_runs_done(d: dict, plan: str, step: int) -> int:
+    """Runs kept for a plan's scene step. A run cut short by the model or the mic is kept as data but not counted."""
+    return len({r.get("run") for r in _jsonl(scene_file(d)) if r.get("plan") == plan and r.get("step") == step
+                and r.get("ended") not in ("partner", "mic")})
+
+
+def scene_save(d: dict) -> dict:
+    """One run of a scene: every turn (his line with its measures, the partner's line and its kind) and the run's sums."""
+    if d.get("dry") or sim_run():
+        return {"ok": True, "saved": False}
+    turns = (d.get("turns") or [])[:20]
+    fl = [((t.get("him") or {}).get("fluency") or {}) for t in turns]
+    on = [f["onset"] for f in fl if f.get("onset") is not None]
+    kinds = collections.Counter(str((t.get("partner") or {}).get("kind", "")) for t in turns[1:])
+    kinds.update([str((d.get("last") or {}).get("kind", ""))])
+    row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "plan": str(d.get("plan") or "")[:40], "step": d.get("step"),
+           "scene": str(d.get("scene_id") or "")[:12], "situation": str(d.get("situation") or "")[:200], "run": int(d.get("run") or 0),
+           "board": str(d.get("board") or "")[:20],  # #189
+           "kind": "varied" if d.get("varied") else "repeat", "budget": d.get("budget"), "seconds": round(float(d.get("seconds") or 0), 1),
+           "reached": bool(d.get("reached")), "ended": str(d.get("ended") or "")[:12], "turns": turns, "last": d.get("last") or {},
+           "goals": [{"goal": str(g.get("goal", ""))[:100], "status": str(g.get("status", ""))[:16]} for g in (d.get("goals") or [])[:8] if isinstance(g, dict)],
+           **eased_tag(d),  # #188
+           "sum": {"his_turns": len(turns), "askbacks": kinds["askback"], "prompts": kinds["prompt"],
+                   "onset_mean": round(sum(on) / len(on), 2) if on else None, "freezes": sum(f.get("freezes", 0) + (1 if f.get("freeze_at_start") else 0) for f in fl),
+                   "pauses": sum(f.get("pauses", 0) for f in fl), "speech_rate": round(sum(f.get("mora", 0) for f in fl) / max(0.1, sum(f.get("span", 0) for f in fl)) * 60) if fl else None},
+           "model": MODEL}
+    os.makedirs(talk_dir(d), exist_ok=True)
+    with lock:
+        with open(scene_file(d), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False)[:200000] + chr(10))
+    log.info("scene saved %s run %s, reached %s", row["scene"], row["run"], row["reached"])
+    return {"ok": True, "saved": True}
+
+
+# ---------------------------------------------------------------- the scene board (#189, to_build 23.5)
+# Gate 1 (notes/JOURNEY.md): the varied run of ~10 trip scenes passes when most goals are handled, at most one after an
+# ask-back, and he never switches to English. One screen: each scene's latest varied run. Drilled runs are listed as
+# practice only (rehearsed is not able, DOCTRINE §5b); runs made while "easier" was on (#188) are left out.
+SCENE_BOARD = os.path.join(HERE, "content", "ja", "scene_board.json")
+LATIN_RUN = re.compile(r"[A-Za-z][A-Za-z']*(?:[\s,]+[A-Za-z][A-Za-z']*)+")  # two or more English words in a row
+
+
+def scene_board_key(r: dict, scenes: list) -> str:
+    if r.get("board"):
+        return r["board"]
+    s = str(r.get("situation") or "")
+    return next((x["key"] for x in scenes if any(m in s for m in x.get("match") or [])), "")
+
+
+def scene_english(r: dict) -> int:
+    """His turns whose Japanese reading holds an English run (two or more English words): a guess at a switch."""
+    return sum(1 for t in r.get("turns") or []
+               if any(sum(c.isalpha() for c in m) >= 5 for m in LATIN_RUN.findall(str((t.get("him") or {}).get("ja") or ""))))
+
+
+def scene_board(d: dict = None) -> dict:
+    cfg = load_json(SCENE_BOARD, {}) or {}
+    scenes, P = cfg.get("scenes") or [], cfg.get("pass") or {}
+    share, max_ab = float(P.get("handled_share", 0.8)), int(P.get("max_after_askback", 1))
+    rows = [r for r in _jsonl(scene_file(d)) if not r.get("eased")]
+    by = collections.defaultdict(list)
+    for r in rows:
+        by[scene_board_key(r, scenes)].append(r)
+    out = []
+    for x in scenes:
+        rs = sorted(by.get(x["key"], []), key=lambda r: r.get("at", ""))
+        varied = [r for r in rs if r.get("kind") == "varied" and r.get("goals")]
+        v = varied[-1] if varied else None
+        res = None
+        if v:
+            gs = v["goals"]
+            handled = sum(g["status"] in ("handled", "after_askback") for g in gs)
+            ab = sum(g["status"] == "after_askback" for g in gs)
+            en = scene_english(v)
+            res = {"at": v["at"], "goals": [{"goal": g["goal"], "status": g["status"]} for g in gs], "handled": handled, "of": len(gs),
+                   "after_askback": ab, "english": en,
+                   "passed": bool(gs) and handled >= share * len(gs) - 1e-9 and ab <= max_ab and (en == 0 or P.get("english_ok"))}
+        out.append({"key": x["key"], "name": x.get("name", x["key"]), "name_ja": x.get("name_ja", ""), "latest": res,
+                    "varied_runs": len(varied), "passes": sum(1 for r in varied if r is v and res["passed"]),
+                    "drilled_runs": sum(1 for r in rs if r.get("kind") != "varied"), "first": rs[0]["at"][:10] if rs else "",
+                    "last": rs[-1]["at"][:10] if rs else ""})
+    other = sorted({r.get("situation", "")[:60] for r in by.get("", [])})
+    return {"scenes": out, "passed": sum(1 for s in out if s["latest"] and s["latest"]["passed"]), "of": len(out),
+            "trip_ready": int(cfg.get("trip_ready", 8)), "rule": {"handled_share": share, "max_after_askback": max_ab},
+            "unmatched": other, "eased_left_out": sum(1 for r in _jsonl(scene_file(d)) if r.get("eased"))}
+
+
+def scene_lines(rows: list) -> list:
+    out = []
+    for r in rows:
+        m = r.get("sum") or {}
+        out.append(f"- scene {r.get('scene')} run {r.get('run')} ({r.get('kind')}, {r.get('budget')} s budget): "
+                   f"{'goal reached' if r.get('reached') else 'not reached (' + (r.get('ended') or '?') + ')'} in {r.get('seconds')} s, "
+                   f"{m.get('his_turns')} turns of his · ask-backs {m.get('askbacks')} · prompts {m.get('prompts')} · onset mean "
+                   f"{m.get('onset_mean')} s · pauses ≥{FLUENCY_CUT} s {m.get('pauses')} · freezes {m.get('freezes')} · {m.get('speech_rate')} mora/min"
+                   + (" · goals: " + "; ".join(f"{g.get('goal')} = {g.get('status')}" for g in r["goals"]) if r.get("goals") else ""))
+        for t in r.get("turns") or []:
+            pt, hm = t.get("partner") or {}, t.get("him") or {}
+            out.append(f"  - them ({pt.get('kind')}): {pt.get('ja', '')} · him: {hm.get('ja', '')} (onset {(hm.get('fluency') or {}).get('onset')})")
     return out
 
 
@@ -8562,6 +10406,7 @@ def talk_save(d: dict) -> dict:
     row = {"at": dt.datetime.now().isoformat(timespec="seconds"), "prompt": str(d.get("prompt", ""))[:40],
            "pass": str(d.get("pass", ""))[:30], "phase": str(d.get("phase", ""))[:20],
            "rounds": d.get("rounds") or [], "gaps": d.get("gaps") or [], "drill": d.get("drill") or [], "model": MODEL}
+    row.update(eased_tag(d))  # #188
     if row["phase"] in ("first", "again"):  # #129: the partner's line, next to his answer
         asked = {"ja": str(d.get("prompt_ja", ""))[:120], "en": str(d.get("prompt_en", ""))[:200], "made_by": str(d.get("made_by", ""))[:20]}
         row["asked"] = asked if asked["ja"] else talk_asked(d, row["prompt"], row["at"])
@@ -8863,6 +10708,16 @@ class H(BaseHTTPRequestHandler):
             with open(full, "rb") as f:
                 return self._send(200, raw=f.read(), ctype={"ogg": "audio/ogg", "mp3": "audio/mpeg", "m4a": "audio/mp4",
                                                             "wav": "audio/wav", "flac": "audio/flac"}[name.rsplit(".", 1)[1]])
+        if path.startswith("/api/book/"):  # a picture book's pages (#164)
+            b = book_view(path.rsplit("/", 1)[1])
+            return self._send(200 if b else 404, b or {"error": "no such book"})
+        if path.startswith("/book/"):  # a page image: /book/<text id>/<NNN>.png
+            m = re.fullmatch(r"/book/([\w-]+)/(\d{3})\.png", path)
+            full = m and os.path.join(BOOKS, m.group(1), "pages", m.group(2) + ".png")
+            if not full or not os.path.isfile(full):
+                return self._send(404, {"error": "no such page"})
+            with open(full, "rb") as f:
+                return self._send(200, raw=f.read(), ctype="image/png")
         if path.startswith("/api/text/"):
             tid = path.rsplit("/", 1)[1]
             doc = load_json(text_path(tid), None)
@@ -8933,6 +10788,8 @@ class H(BaseHTTPRequestHandler):
                     if doc and doc["sentences"][int(d["sentence"])]["ja"] == d.get("target"):
                         toks = doc["sentences"][int(d["sentence"])]["tokens"]
                 return self._send(200, compare_speech(d.get("target", ""), d.get("heard", ""), toks))
+            if path == "/api/book/look":
+                return self._send(200, book_look(d))
             if path == "/api/dict":
                 return self._send(200, {"line": dict_line(str(d.get("ja", ""))[:40], str(d.get("context", ""))[:300])})
             if path == "/api/history":
@@ -8985,6 +10842,54 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, talk_snag(d))
             if path == "/api/talk/save":
                 return self._send(200, talk_save(d))
+            if path == "/api/review/neighbour":  # #171
+                return self._send(200, review_neighbour(d))
+            if path == "/api/talk/ramble":  # #172
+                return self._send(200, ramble_save(d))
+            if path == "/api/talk/ramble/prompts":
+                return self._send(200, ramble_browse(d))
+            if path == "/api/line/preview":  # #190: a list checked before it goes in a plan (what the page would get)
+                return self._send(200, line_items(d, {"show": d.get("show"), "items": d.get("items")}))
+            if path == "/api/line/judge":  # #190
+                return self._send(200, line_judge(d))
+            if path == "/api/line/save":
+                return self._send(200, line_save(d))
+            if path == "/api/line/audio":
+                try:
+                    return self._send(200, raw=line_audio(d, str(d.get("id") or ""), str(d.get("part") or "full")), ctype="audio/wav")
+                except Exception as e:  # noqa: BLE001
+                    return self._send(503, {"error": str(e)[:200]})
+            if path == "/api/scene/board":  # #189
+                return self._send(200, scene_board(d))
+            if path == "/api/tired":  # #188
+                return self._send(200, tired_press(d))
+            if path == "/api/step/feedback":  # #186
+                return self._send(200, feedback_save(d))
+            if path == "/api/field/save":  # #185
+                return self._send(200, field_save(d))
+            if path == "/api/field/places":
+                return self._send(200, {"places": FIELD_PLACES, "recent": [{k: r.get(k) for k in ("id", "at", "where", "seconds", "source")}
+                                                                          for r in _jsonl(field_file(d))[-5:]]})
+            if path == "/api/clerk/judge":  # #182
+                return self._send(200, clerk_judge(d))
+            if path == "/api/clerk/save":
+                return self._send(200, clerk_save(d))
+            if path == "/api/clerk/wav":
+                wav = clerk_wav(d)
+                if not wav:
+                    return self._send(500, {"error": "the Japanese voice (VOICEVOX) is not running"})
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                self.wfile.write(wav)
+                return
+            if path == "/api/talk/ramble/mine":  # #22: his own prompts
+                return self._send(200, ramble_mine_edit(d))
+            if path == "/api/talk/scene":  # #15
+                return self._send(200, scene_turn(d))
+            if path == "/api/talk/scene/save":
+                return self._send(200, scene_save(d))
             if path == "/api/recall/judge":
                 return self._send(200, recall_judge(d))
             if path == "/api/recall/save":
@@ -9004,7 +10909,9 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/talk/followup":
                 return self._send(200, talk_prompt_log(d, talk_followup(d)))
             if path == "/api/day/close":
-                return self._send(200, day_close_view(d))
+                return self._send(200, {**day_close_view(d), "outside": outside_today(d)})
+            if path == "/api/day/outside":  # #187
+                return self._send(200, outside_save(d))
             if path == "/api/drill/make":
                 return self._send(200, text_drills_make(d))
             if path == "/api/drill/unmake":

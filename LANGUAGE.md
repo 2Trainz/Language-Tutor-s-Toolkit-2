@@ -42,12 +42,8 @@ so it can be made in code when there's a reason to.
 
 **Fixes to those resources** live in `data/patches/<source>.jsonl`, one row per fix (what was found, what it was
 changed to, why, how to check it still holds, and where the problem comes from). `python patches.py report` shows
-their state, `python patches.py causes` the split below. Fixed in code but not yet a row (to move):
-
-- `tools/build_core_list.py: FRAGMENTS`: 14 one-kana rows dropped by hand (tagger fragments).
-- `tools/build_core_list.py: SUFFIX_KEEP`: 目 kept although its commonest use is a suffix.
-- `tools/core_list_must.txt`: words the list must hold, each with a reason (added after a filter dropped この, する).
-- `tools/build_core_list.py: drop_reason`: which TUBELEX rows are not words.
+their state, `python patches.py causes` the split below. The word list's own rules (which rows are words, the
+fragments, 目, the written-form rescue, the must-have list) are rows in `data/patches/tubelex.jsonl`.
 
 **Japanese the program knows by hand** (not fixes: our own tables):
 
@@ -57,6 +53,11 @@ their state, `python patches.py causes` the split below. Fixed in code but not y
 - Pitch accent of a phrase: `server.py: accent`.
 - Sounds a learner may mishear (か/が, し/ち): `probe.py: _NEAR`, `tools/build_bank_ja.py: variants`.
 - Kana to romaji: `server.py: romaji`.
+- How hard a text is for the learner (sentence length, new words per sentence; checked against Tadoku's levels):
+  `tools/grade_texts.py: grade`.
+- Where a sentence ends (。！？, closing brackets, a ――…―― thought kept whole): `server.py: split_sentences`.
+- A picture book's lines placed on its pages (furigana left out, ・・・ = …): `tools/build_book.py: page_chars`.
+- Lining up a book's recording with its text by sound (both sides as kana): `tools/align_audio_kana.py: main`.
 - Japanese listening self-check words: `server.py: SELF_JA`.
 
 ## Layer 3: English (the learner's language)

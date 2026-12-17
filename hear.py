@@ -22,6 +22,7 @@ PORT = 7221
 MODEL = os.environ.get("JT_HEAR_MODEL", "")             # "" = best that loads: large-v3-turbo on the GPU, else small on the CPU
 DEVICE = os.environ.get("JT_HEAR_DEVICE", "")
 MAX_SECONDS = 40                                        # an answer longer than this is cut (the page stops at 30 s)
+LONG_SECONDS = 150                                      # a ramble (#172, "long"): 30-120 s of talk
 JA_CHARS = re.compile("[\u3040-\u30ff\u3400-\u9fff]")
 LOCK = threading.Lock()
 STATE = {"model": MODEL, "device": DEVICE, "ready": False, "error": "", "answers": 0, "last_ms": 0, "started": time.time()}
@@ -68,13 +69,13 @@ def load():
         print("hear: could not load", MODEL, STATE["error"], file=sys.stderr, flush=True)
 
 
-def read_wav(raw: bytes):
+def read_wav(raw: bytes, max_s: int = MAX_SECONDS):
     import numpy as np
     with wave.open(io.BytesIO(raw)) as w:
         if w.getsampwidth() != 2:
             raise ValueError("need 16-bit audio")
         rate, ch = w.getframerate(), w.getnchannels()
-        a = np.frombuffer(w.readframes(min(w.getnframes(), rate * MAX_SECONDS)), dtype=np.int16).astype(np.float32) / 32768.0
+        a = np.frombuffer(w.readframes(min(w.getnframes(), rate * max_s)), dtype=np.int16).astype(np.float32) / 32768.0
     if ch > 1:
         a = a.reshape(-1, ch).mean(axis=1)
     if rate != 16000:  # the page sends 16 kHz; anything else gets a plain linear resample
@@ -118,7 +119,7 @@ def one_pass(a, lang):
 def hear(d: dict) -> dict:
     if not STATE["ready"]:
         return {"error": STATE["error"] or "still loading"}
-    a = read_wav(base64.b64decode(d["wav"]))
+    a = read_wav(base64.b64decode(d["wav"]), LONG_SECONDS if d.get("long") else MAX_SECONDS)
     secs = len(a) / 16000
     if secs < 0.3:
         return {"error": "too short", "seconds": round(secs, 2)}
@@ -132,7 +133,7 @@ def hear(d: dict) -> dict:
         ws = out[first]["words"]
         plain = (first == "en" and ws and min(w["p"] for w in ws) >= 0.6 and sum(w["p"] for w in ws) / len(ws) >= 0.92
                  and not JA_CHARS.search(out[first]["text"]))
-        out[second] = None if plain and not d.get("both") else one_pass(a, second)
+        out[second] = None if (plain and not d.get("both")) or d.get("only") == first else one_pass(a, second)
     out["ms"] = STATE["last_ms"] = int((time.time() - t0) * 1000)
     STATE["answers"] += 1
     return out

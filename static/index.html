@@ -235,6 +235,13 @@
   .talkNext { margin-top:.7rem; } .talkOpt { margin:.35rem 0; } .talkOpt button { min-width:15rem; text-align:left; }
   #pauseBar { position:fixed; top:calc(var(--hdr, 48px) + .4rem); left:50%; transform:translateX(-50%); z-index:70; background:var(--card);
               border:2px solid var(--ink); border-radius:10px; padding:.5rem .9rem; box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:1.05rem; }
+  .bvGrid { display:flex; gap:1rem; align-items:flex-start; flex-wrap:wrap; }
+  .bvSide { flex:1; min-width:17rem; }
+  .bvPage { position:relative; display:inline-block; line-height:0; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .bvPage img { display:block; max-width:100%; max-height:calc(100vh - var(--hdr, 48px) - 7rem); }
+  .bvR { position:absolute; cursor:pointer; border-radius:3px; outline:2px solid transparent; outline-offset:2px; }
+  .bvR:hover { outline-color:var(--line); background:rgba(0,0,0,.04); } .bvR.on { outline-color:var(--acc); background:rgba(255,200,0,.18); }
+  .bvWord { margin-top:.5rem; padding:.4rem .6rem; border:1px solid var(--line); border-radius:8px; }
 </style>
 </head>
 <body>
@@ -294,6 +301,7 @@
   <div class="mute small" id="wbListHead" style="margin-top:.6rem"></div>
   <div id="wbList"></div>
 </aside>
+<div id="tiredBar" class="hidden" style="position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:50;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.15);padding:.7rem 1rem;max-width:min(44rem,94vw)"></div>
 <div id="pauseBar" class="hidden">⏸ Paused · <span id="pauseT"></span> · <button class="main" onclick="resume()">▶ Resume</button> <span class="small mute">Esc or Space · a longer break gets a longer recap</span></div>
 
 <main>
@@ -360,7 +368,9 @@
   <section id="review" class="hidden">
     <div class="card">
       <div class="row"><h2 style="margin:0">Review: things you struggled with</h2><span class="mute small" id="revCount"></span>
-        <button class="pauseBtn" style="margin-left:auto" onclick="pauseToggle()" title="Esc. Freezes where you are; Resume picks up there">⏸ Pause</button>
+        <span class="easedChip small hidden" style="margin-left:auto;border:1px solid var(--line);border-radius:999px;padding:0 .55rem" title="Easier: things you already own, nothing new, until the day closes">🔋 easier · <a href="#" onclick="tiredNormal(); return false">back to normal</a></span>
+        <button class="tiredBtn" style="margin-left:.4rem" onclick="tiredPress()" title="Tired? Step down instead of stopping (or say 疲れた)">😮‍💨 Tired</button>
+        <button class="pauseBtn" onclick="pauseToggle()" title="Esc. Freezes where you are; Resume picks up there">⏸ Pause</button>
         <button id="revDone" onclick="reviewDone()">Done</button></div>
       <div id="revWhere"></div>
       <div id="revBox"></div>
@@ -371,7 +381,9 @@
   <section id="checkup" class="hidden">
     <div class="card">
       <div class="row"><h2 style="margin:0" id="chkTitle">Where am I?</h2>
-        <button class="pauseBtn" style="margin-left:auto" onclick="pauseToggle()" title="Esc. Freezes where you are; Resume picks up there">⏸ Pause</button>
+        <span class="easedChip small hidden" style="margin-left:auto;border:1px solid var(--line);border-radius:999px;padding:0 .55rem" title="Easier: things you already own, nothing new, until the day closes">🔋 easier · <a href="#" onclick="tiredNormal(); return false">back to normal</a></span>
+        <button class="tiredBtn" style="margin-left:.4rem" onclick="tiredPress()" title="Tired? Step down instead of stopping (or say 疲れた)">😮‍💨 Tired</button>
+        <button class="pauseBtn" onclick="pauseToggle()" title="Esc. Freezes where you are; Resume picks up there">⏸ Pause</button>
         <button id="chkDone" onclick="stopAll(); reviewDone()">Done</button></div>
       <div id="chkWhere"></div>
       <div id="chkBox"></div>
@@ -798,7 +810,8 @@ async function breakRecap(mins, me) {
 }
 
 // si = sentence index when a lesson sentence is spoken: the follow view then lights up the words as they are said.
-function say(text, rate = 1, lang = "ja", si = null) { return pz(() => say0(text, rate, lang, si)); }
+let easeAudio = false;  // #188: set by Hear & say, scenes and the story while "easier" is on
+function say(text, rate = 1, lang = "ja", si = null) { if (easeAudio && lang === "ja") rate *= 0.85; return pz(() => say0(text, rate, lang, si)); }
 function say0(text, rate = 1, lang = "ja", si = null) {
   if (SIM) { if (text && lang === "ja") { SIM.played.push(String(text)); if (si === null) SIM.ev.push({who: "play", text: String(text)}); } return Promise.resolve(); }  // the student "hears" it; no sound
   return new Promise(res => {
@@ -2146,8 +2159,7 @@ const CHK_DK = /^((yeah|um|uh|no|sorry|hmm) )*(i )?(really )?(don'?t|do not) kno
 const CHK_TRAP = /\bagain\b|\b(play|hear|listen)\b|once more|one more time|\bsay (it|that)\b|\bslow/i;
 function chkBtn(what) { if (!chkAsk) return; chkAsk[what] = true; if (rec) try { rec.abort(); } catch {} }
 function chkReplay() { chkBtn("want"); }
-// 
-// "an idk button". Silence replays the sentence; the third silence says it will move on; the fourth moves on.
+// Silence replays the sentence; the third silence says it will move on; the fourth moves on.
 async function chkAnswer(me, replay, trap, maxVoice = 3, lang = "en", maxSilent = 4) {
   let silent = 0, voice = 0, clip = null;
   chkAsk = {};
@@ -2785,10 +2797,12 @@ async function dayRender() {
   if (!box) { $("home").insertAdjacentHTML("afterbegin", `<div class="card" id="today"></div>`); box = $("today"); }
   homeHalf();
   try { today = await api("/api/today", {budget: dayBudget(), dry: CHK_DRY}); } catch { box.innerHTML = ""; return; }
+  easedShow(!!today.eased);  // #188
   const n = today.next, names = {warm: "Hear & say", ear: "Quick questions", lesson: "Lesson", talk: "Talk", review: "Review", check: "Where am I?", pack: "Story", recall: "Say it from the English", net: "The net", chat: "In the chat"};
   const open = today.lesson_open;  // #114: today's lesson time is used, but a part is still open
-  const doneChips = today.done.filter(b => names[b]).map(b => `<span class="done"${b === "lesson" && open ? ` title="${esc(open.title)}: Part ${open.part} was left half way; it picks up where you stopped"` : ""}>✓ ${names[b]}${b === "lesson" && open ? ` · Part ${open.part} open` : ""}</span>`).join("");
-  const ahead = today.spine.map((b, i) => `<span class="${i || today.closed ? "" : "now"}">${esc(b.extra || b.plan ? b.title : names[b.id] || b.title)} · ${b.minutes}</span>`).join("");
+  const planDone = (today.done_steps || []).map(t => `<span class="done">✓ ${esc(t)}</span>`).join("");  // #171 / request 10
+  const doneChips = planDone + today.done.filter(b => names[b] && !(planDone && (today.plan_tools || []).includes(b))).map(b => `<span class="done"${b === "lesson" && open ? ` title="${esc(open.title)}: Part ${open.part} was left half way; it picks up where you stopped"` : ""}>✓ ${names[b]}${b === "lesson" && open ? ` · Part ${open.part} open` : ""}</span>`).join("");
+  const ahead = today.spine.map((b, i) => `<span class="${i || today.closed ? "" : "now"}">${esc(b.extra || b.plan ? b.title : names[b.id] || b.title)}${b.id === "review" && b.due ? ` (${b.due} due)` : ""} · ${b.minutes}</span>`).join("");
   const chips = today.closed ? doneChips + `<span class="done">✓ Closed</span>`
     : doneChips + ahead + `<span class="${n ? "" : "now"}">Close the day</span>`;
   const dial = `<div class="row small" style="margin-top:.7rem;gap:.4rem;align-items:center">
@@ -2796,19 +2810,33 @@ async function dayRender() {
       <button title="Make the rest of today shorter" onclick="dayDial(-10)">− shorter</button>
       <button title="Make the rest of today longer" onclick="dayDial(10)">+ longer</button>
       ${today.started ? `<button title="Do the most useful short thing left, then close" onclick="dayDial('wrap')">Wrap it up</button>` : ""}</div>`;
-  if (today.closed) {
-    // #132: a closed day shows only what was done. Steps still waiting (a saved plan's) go on their own "Next time"
-    // line; they were listed as tonight's, after "18 min to go", with a "+ longer" that did nothing once closed.
+  // #174 (to_build 20): on a closed day the big button is what to press now. Three looks: done (the report is the big
+  // button), more for today (a plan agreed after the lesson: the lesson reopened, its steps beside the done ones, Start
+  // is the big button), next time (a plan for another day: apart, quieter, "Start early" is small).
+  const when = today.plan_when !== undefined ? today.plan_when : today.plan_tonight ? "today" : today.plan ? "later" : null;
+  // #184: a plan marked "power": "low" (an easier block, fine to cut short) says so beside its aim; show only
+  const pow = today.plan && today.plan.power === "low" ? ` <span class="small" style="border:1px solid var(--line);border-radius:999px;padding:0 .5rem;white-space:nowrap" title="An easier block: things you mostly own. Fine to cut short.">🔋 low power</span>` : "";
+  if (today.closed && when === "today" && n) {
+    box.innerHTML = `<div class="doneBanner">✓ Today's lesson done · ${Math.round(today.minutes)} min</div>
+      <div class="small mute" style="margin-top:.5rem">More for today, agreed with the Tutor chat</div>
+      ${today.plan && today.plan.priority ? `<div class="small" style="margin:.1rem 0 .35rem" title="${esc(today.plan.why || "")}">${esc(today.plan.priority)}${pow}</div>` : pow ? `<div>${pow}</div>` : ""}
+      <div class="next">${esc(n.title)} <span class="small mute" style="font-weight:400">· ${n.minutes} min</span></div>
+      <button class="main" style="font-size:1.15rem;padding:.55rem 1.6rem" onclick="dayGo(0)">Start ›</button>
+      <div class="spine">${doneChips}${today.spine.map((b, i) => `<span class="${i ? "" : "now"}" style="border-style:dashed">＋ ${esc(b.title)} · ${b.minutes}</span>`).join("")}</div>
+      <div class="small" style="margin-top:.6rem"><a href="#" onclick="dayClose(); return false">See today's report</a></div>`;
+  } else if (today.closed) {
+    // #132: a closed day shows only what was done; anything still waiting sits apart, below, and quieter
     box.innerHTML = `<div class="doneBanner">✓ Done for today · ${Math.round(today.minutes)} min</div>
       <button class="main" onclick="dayClose()">See today's report</button>
       <div class="spine">${chips}</div>
-      ${n ? `<div class="row small" style="margin-top:.8rem;gap:.4rem;align-items:center"><span class="mute">Next time:</span>
-        <div class="spine" style="margin:0">${ahead}</div>
-        <button title="Want more anyway? Start the next step now" onclick="dayGo(0)">Start it now ›</button></div>` : ""}`;
+      ${n ? `<div class="small mute" style="margin-top:1.1rem;padding-top:.6rem;border-top:1px dashed var(--line, #ccc)">
+        <div>${when === "later" ? "Next time (planned for another day)" : "More, if you want it"}${pow}</div>
+        <div class="spine" style="margin:.3rem 0;opacity:.75">${ahead}</div>
+        <button class="small" onclick="dayGo(0)">${when === "later" ? "Start early ›" : `${esc(n.title)} ›`}</button></div>` : ""}`;
   } else if (n) {
     // #117: a session plan from the Tutor chat says what today is for, in one line
     box.innerHTML = `<div class="small mute">Today</div>
-      ${today.plan && today.plan.priority ? `<div class="small" style="margin:.1rem 0 .35rem" title="${esc(today.plan.why || "")}">Today's aim: <b>${esc(today.plan.priority)}</b></div>` : ""}
+      ${today.plan && today.plan.priority ? `<div class="small" style="margin:.1rem 0 .35rem" title="${esc(today.plan.why || "")}">Today's aim: <b>${esc(today.plan.priority)}</b>${pow}</div>` : pow ? `<div>${pow}</div>` : ""}
       <div class="next">${esc(n.title)} <span class="small mute" style="font-weight:400">· ${n.minutes} min</span></div>
       <div class="why small">${esc(n.why)}</div>
       <button class="main" style="font-size:1.15rem;padding:.55rem 1.6rem" onclick="dayGo(0)">Start ›</button>
@@ -2817,24 +2845,76 @@ async function dayRender() {
   } else {
     box.innerHTML = `<div class="small mute">Today</div><div class="next">${today.started ? "That's today's work." : "Nothing fits that little time."}</div>
       <div class="why small">${today.started ? "Want more? Press + longer and the next most useful things are added." : "Press + longer."}</div>
-      <button class="main" style="background:var(--ok);border-color:var(--ok);font-size:1.15rem;padding:.55rem 1.6rem" onclick="dayClose()">✓ Close the day</button> <span class="small mute">what you did, what I see, and the plan for next time</span><div class="spine">${chips}</div>${dial}`;
+      ${today.pickup ? `<div class="small mute" style="margin:.2rem 0 .5rem">The low-power block is done.</div>` : ""}
+      <button class="main" style="background:var(--ok);border-color:var(--ok);font-size:1.15rem;padding:.55rem 1.6rem" onclick="dayClose()">✓ Close the day</button>${today.pickup ? ` <button onclick="tiredPickup()" title="Back to the plan you stepped down from">Pick up: ${esc(today.pickup.title)} ›</button>` : ""} <span class="small mute">what you did, what I see, and the plan for next time</span><div class="spine">${chips}</div>${dial}`;
   }
+}
+// #188 (to_build 25 A): Tired. A press is logged at once; a small bar offers the day's low-power plan (if one is
+// waiting), the same work easier, or as is. What's on screen stays: he finishes it if he likes, then picks.
+function tiredCtx(by) {
+  const b = dayBlock() || {};
+  return {block: b.id || "", title: b.title || (location.hash.startsWith("#/review") ? "Review" : ($("chkTitle") || {}).textContent || ""), where: location.hash, by,
+    ...(b.plan ? {plan: b.plan, step: b.step} : {})};
+}
+function easedShow(on) { document.querySelectorAll(".easedChip").forEach(e => e.classList.toggle("hidden", !on));
+  document.querySelectorAll(".tiredBtn").forEach(e => e.style.marginLeft = on ? ".4rem" : "auto"); }
+async function tiredPress(by = "button") {
+  const ctx = tiredCtx(by), bar = $("tiredBar");
+  api("/api/tired", {...ctx, action: "press", dry: CHK_DRY}).catch(() => {});
+  let tv = today; try { tv = await api("/api/today", {budget: dayBudget(), dry: CHK_DRY}); } catch {}
+  const low = tv && tv.low_waiting && tv.low_waiting.plan !== ctx.plan ? tv.low_waiting : null, on = tv && tv.eased;
+  window.tiredCtxNow = ctx;
+  bar.innerHTML = `<div class="small" style="margin-bottom:.45rem">Tired? Finish what's on screen if you like, then:</div>
+    <div class="row" style="gap:.4rem;flex-wrap:wrap">
+      ${low ? `<button class="main" onclick="tiredGo('low')" title="${esc(low.title)}">🔋 Go to the low-power block</button>` : ""}
+      ${on ? "" : `<button class="${low ? "" : "main"}" onclick="tiredGo('easier')" title="Things you already own, nothing new, until the day closes">Keep going, easier</button>`}
+      <button onclick="tiredGo('asis')">Keep going as is</button></div>
+    ${low ? `<div class="small mute" style="margin-top:.35rem">The low-power block: ${esc(low.title)}</div>` : on ? `<div class="small mute" style="margin-top:.35rem">Easier is already on.</div>` : ""}`;
+  bar.classList.remove("hidden");
+}
+async function tiredGo(action) {
+  const ctx = window.tiredCtxNow || tiredCtx("button");
+  $("tiredBar").classList.add("hidden");
+  let r = {}; try { r = await api("/api/tired", {...ctx, action, dry: CHK_DRY}); } catch {}
+  if (action === "asis") return;
+  easedShow(!!r.eased);
+  const inStep = !!dayBlock();
+  if (!inStep && action === "easier") return;  // free study or review from the top bar: what comes next is easier
+  sessionStorage.removeItem("jt.dayBlock");  // the step stays open (not ended): it resumes where it was
+  stopAll();
+  try { today = await api("/api/today", {budget: dayBudget(), dry: CHK_DRY}); } catch { return goHome(); }
+  if (action === "easier" && ctx.plan != null) {  // the same step again, easier (its progress is kept)
+    const i = (today.spine || []).findIndex(x => x.plan === ctx.plan && x.step === ctx.step);
+    if (i >= 0) return dayGo(i);
+  }
+  return today.next ? dayGo(0) : goHome();
+}
+async function tiredNormal() {
+  let r = {}; try { r = await api("/api/tired", {...tiredCtx("button"), action: "normal", dry: CHK_DRY}); } catch {}
+  easedShow(!!r.eased); if (today) today.eased = !!r.eased;
+}
+async function tiredPickup() {
+  try { await api("/api/tired", {...tiredCtx("button"), action: "pickup", dry: CHK_DRY}); today = await api("/api/today", {budget: dayBudget(), dry: CHK_DRY}); } catch {}
+  return today && today.next ? dayGo(0) : dayRender();
 }
 // Home's two halves.
 function homeHalf(to) {
   if (to) localStorage.setItem("jt.half", to);
   const h = localStorage.getItem("jt.half") || "you";
   if (!$("halves")) $("home").insertAdjacentHTML("afterbegin", `<div id="halves" class="row" style="margin:.2rem 0 .6rem;gap:.3rem">
-    <button id="halfYou" onclick="homeHalf('you')">For you</button><button id="halfFree" onclick="homeHalf('free')">Free study</button></div>`);
+    <button id="halfYou" onclick="homeHalf('you')">For you</button><button id="halfFree" onclick="homeHalf('free')">Free study</button><button id="halfRamble" class="hidden" onclick="freeRamble()" title="Talk to a prompt for up to 2 minutes: kept for the Tutor chat, nothing scored">🗣 Talk it out</button><button id="halfBoard" class="hidden" onclick="freeBoard()" title="The ten trip scenes: each one's latest surprise run">🗾 Scene board</button><button id="halfField" class="hidden" onclick="freeField()" title="After an encounter: what happened, what they said, what you didn't catch. Any language, any length. Kept for the Tutor chat">📍 Field report</button></div>`);
   $("halfYou").classList.toggle("main", h === "you"); $("halfFree").classList.toggle("main", h === "free");
   const t = $("today"); if (t) t.classList.toggle("hidden", h !== "you");
+  $("halfRamble").classList.toggle("hidden", h !== "free");  // #172
+  if ($("halfField")) $("halfField").classList.toggle("hidden", h !== "free");  // #185
+  if ($("halfBoard")) $("halfBoard").classList.toggle("hidden", h !== "free");  // #189
   ["lastTime", "library", "newText"].forEach(id => { const e = $(id); if (e) e.classList.toggle("hidden", h !== "free"); });
 }
 // #101. Three shared pieces, the screens
 // themselves left as they are: every block of the day shows the same "Today" line under its title and the same
 // handle bottom right (the header's own Done hides while it is there); every block ends on the same screen
 // (blockDone); and "next" starts the next block itself instead of going back to Home to press Start.
-const DAY_NAMES = {warm: "Hear & say", ear: "Quick questions", lesson: "Lesson", talk: "Talk", review: "Review", check: "Where am I?", pack: "Story", recall: "Say it from the English", net: "The net", chat: "the chat"};
+const DAY_NAMES = {warm: "Hear & say", ear: "Quick questions", lesson: "Lesson", talk: "Talk", review: "Review", check: "Where am I?", pack: "Story", recall: "Say it from the English", net: "The net", chat: "the chat", clerk: "Clerk lines"};
 function dayWhereHtml(id) {
   if (!today) return "";
   const done = today.done.filter(b => DAY_NAMES[b] && b !== id).map(b => `<span class="done">✓ ${DAY_NAMES[b]}</span>`);
@@ -2851,7 +2931,7 @@ function dayHandle(on, id) {
 }
 // The one end-of-block screen: what happened (each block's own summary), then the next block, named, one key away.
 async function blockDone(name, html = "", extra = {}) {
-  const inDay = !!dayBlock(), me = runId;
+  const inDay = !!dayBlock(), me = runId, fbB = dayBlock() || {};
   running = false;
   if (inDay) await dayEnd(extra);
   let nx = null;
@@ -2861,17 +2941,57 @@ async function blockDone(name, html = "", extra = {}) {
   talkCss();
   const hdr = on => ["revDone", "chkDone"].forEach(x => { const e = $(x); if (e) e.classList.toggle("hidden", on); });
   hdr(inDay);  // the screen's own buttons are the way on: no second "Done" up top
-  gPanel(`<div class="doneBanner">✓ ${esc(name)} done</div>${html}
+  fbCtx = {block: fbB.id || "", title: name, ...(fbB.plan ? {plan: fbB.plan, step: fbB.step} : {})};
+  gPanel(`<div class="doneBanner">✓ ${esc(name)} done</div>${html}${fbHtml()}
     <div class="center" style="margin-top:1.1rem"><button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem${close ? ";background:var(--ok);border-color:var(--ok)" : ""}" onclick="talkPress('next')">${nx ? `Next: ${esc(nx.title)} ›` : close ? "✓ Close the day" : "Home"}</button>
       ${inDay ? ` <button onclick="talkPress('home')">Home</button>` : ""}</div>
     ${nx && nx.why ? `<div class="center small mute" style="margin-top:.3rem">${esc(nx.why)}</div>` : ""}
     <div class="talkKeys"><kbd>Enter</kbd> ${nx ? "next" : close ? "close the day" : "home"}</div>`);
   const k = await talkWait({Enter: "next"});
+  if (fbRec) { fbRec = false; recStop(); }
   hdr(false);
   if (!k || me !== runId) return;
   if (k === "home" || !inDay) return goHome();
   if (nx) { wbHide(); return dayGo(0); }
   return dayClose();
+}
+// #186 (to_build 25 B, his words 12-16: "…"): every done
+// screen asks "How was that?" One tap keeps it (a second tap changes it); 🎙 adds a spoken note. Nothing required.
+let fbCtx = {}, fbRec = false;
+const FB = [["good", "👍 good"], ["too easy", "too easy"], ["too hard", "too hard"], ["boring", "boring"]];
+function fbHtml() {
+  return `<div id="fbRow" class="center small" style="margin-top:.9rem"><span class="mute">How was that?</span>
+    ${FB.map(([v, l]) => `<button class="small" data-v="${v}" onclick="fbTap(this.dataset.v)">${l}</button>`).join(" ")}
+    <button class="small" id="fbMic" onclick="fbVoice()" title="Say what worked or didn't, in any language. Tap again to stop">🎙 say more</button>
+    <div id="fbMsg" class="mute" style="min-height:1.2em;margin-top:.25rem"></div></div>`;
+}
+async function fbSend(body) {
+  try { const r = await api("/api/step/feedback", {...fbCtx, ...body, dry: CHK_DRY}); return r.error ? {err: r.error} : r; }
+  catch (e) { return {err: String(e)}; }
+}
+async function fbTap(v) {
+  // the chosen one is outlined, not filled: the accent colour (red) read as a verdict on him (dry walk for feel)
+  document.querySelectorAll("#fbRow button[data-v]").forEach(x => { const on = x.dataset.v === v; x.dataset.on = on ? "1" : "";
+    x.style.outline = on ? "2px solid var(--ink)" : ""; x.style.fontWeight = on ? "600" : ""; });
+  const r = await fbSend({choice: v}), m = $("fbMsg");
+  if (m) m.textContent = r.err ? r.err : `✓ noted${CHK_DRY ? " (dry: not kept)" : ""}`;
+}
+async function fbVoice() {
+  const b = $("fbMic"), m = $("fbMsg"); if (!b) return;
+  if (!fbRec) {
+    await recStart(true);
+    if (!recorder) { if (m) m.textContent = "The microphone did not open."; return; }
+    fbRec = true; b.textContent = "■ stop"; b.classList.add("main"); if (m) m.textContent = "Listening… tap ■ when you're done";
+    return;
+  }
+  fbRec = false; b.textContent = "🎙 say more"; b.classList.remove("main");
+  const blob = await recStop(); if (!blob) { if (m) m.textContent = "Nothing was recorded."; return; }
+  if (m) m.textContent = "Reading it…";
+  const sel = document.querySelector('#fbRow button[data-on="1"]');
+  const r = await fbSend({wav: await wav16k(blob), choice: sel ? sel.dataset.v : ""});
+  const ja = r.row && /[\u3040-\u30ff\u3400-\u9fff]/.test(r.row.said_ja || "") ? r.row.said_ja : "";  // Japanese in it: show that reading too
+  const said = r.row ? [r.row.said_en, ja].filter(Boolean).join(" / ") || r.row.said_ja || "" : "";
+  if ($("fbMsg")) $("fbMsg").textContent = r.err ? r.err : `✓ kept${CHK_DRY ? " (dry)" : ""}${said ? `: “${said.slice(0, 140)}${said.length > 140 ? "…" : ""}”` : ""}`;
 }
 async function dayEnd(extra = {}) {
   const b = dayBlock(); if (!b) return;
@@ -2923,7 +3043,7 @@ async function dayGo(i) {
   dayHandle(true, id);
   if (id === "warm") return dayWarm(b);
   if (id === "lesson") { if (lessonDoc && !a.text) return backToLesson(); return openText(b.text || (st.texts[0] && st.texts[0].id)); }
-  if (id === "talk") { if (a.mode) dayTalk.next = a.mode; return dayTalk(); }
+  if (id === "talk") { if (a.mode === "scene") return dayScene(b); if (a.mode === "ramble") return dayRamble(b); if (a.mode) dayTalk.next = a.mode; return dayTalk(); }  // #15
   if (id === "ear") return dayEar(a.n ? {...b, minutes: a.n / 6} : b);
   if (id === "review") return startReview(b.fits);
   if (id === "check") return startCheck();
@@ -2931,6 +3051,8 @@ async function dayGo(i) {
   if (id === "recall") return dayRecall(b);
   if (id === "net") return dayNet(b);
   if (id === "chat") return dayChat(b);
+  if (id === "clerk") return dayClerk(b);
+  if (id === "line") return dayLine(b);
 }
 // #150 (Tutor chat request 11): a plan step done in the chat with Claude, not in the app. The step shows what to do there;
 // only "Done in chat" ends it (leaving keeps it open, so Today comes back here until he has been).
@@ -2949,6 +3071,193 @@ async function dayChat(b) {
   const k = await talkWait({Enter: "done"});
   if (!k || me !== runId) return;
   return blockDone(b.title || "The chat", "", {chat_done: true});
+}
+// #182 (to_build 23.1, JOURNEY.md P1/P6): clerk lines at full speed. Each line plays once at 1.0x (VOICEVOX), no text;
+// he says or types what it meant, or "No idea". Caught: the text shows. Partly / missed: one slower hearing and a second
+// answer, then the text. Each try keeps its speed and how long he took to start. Test items: the end shows counts only.
+// Finish the line (#190, to_build 26): a line from his own show, in the character's voice, cut just before a word;
+// he says what comes next, the net's judge reads it, then the rest plays and the line shows. One try a line: this is
+// recall, the cue is the scene. The page learns the line and its target only after he answers.
+async function dayLine(b) {
+  stopAll(); talkCss(); const me = runId; running = true; const live = () => me === runId;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/line");
+  const title = b.title || "Finish the line"; $("chkTitle").textContent = title;
+  const L = b.line || {}, items = L.items || [], ps = b.plan ? {plan: b.plan, step: b.step} : {};
+  if (!items.length) return blockDone(title, `<p class="center">No lines left for this step.${(L.missing || []).length ? " Left out: " + esc(L.missing.join(", ")) : ""}</p>`, ps);
+  const big = lab => `<button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()">${lab}</button>`;
+  const act = () => new Promise(res => { window.lineAct = v => res(v); window.talkToggle = () => res("say"); talkAbort = () => res("quit");
+    talkKey = ev => { if (ev.code === "Space") { ev.preventDefault(); res("say"); } else if (ev.code === "KeyN") res("idk"); else if (ev.code === "KeyR") res("again"); }; });
+  const clips = {};
+  const play = async (id, part) => {  // the clip's head (up to the cut), tail (the rest) or the whole line
+    try {
+      const k = id + "|" + part;
+      if (!clips[k]) {
+        const r = await fetch("/api/line/audio", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, part})});
+        if (!r.ok) throw new Error((await r.json()).error);
+        clips[k] = URL.createObjectURL(await r.blob());
+      }
+      const a = new Audio(clips[k]);
+      await new Promise(res => { a.onended = res; a.onerror = res; a.play().catch(res); });
+      return true;
+    } catch (e) { return String(e.message || e); }
+  };
+  const VERD = {match: ["✓ that's it", "var(--ok)"], rival: ["≈ a right word, not the one in the line", "var(--acc)"], close: ["◐ one sound off", "var(--acc)"],
+    other: ["✗ something else", "var(--bad)"], silent: ["… nothing heard", "var(--mute)"], idk: ["— no idea", "var(--mute)"]};
+  const tally = {match: 0, near: 0, not: 0};
+  for (let k = 0; k < items.length && live(); k++) {
+    const it = items[k]; let replays = 0, msg = "", tr = null, rv = null;
+    const head = () => `<div class="small mute center">Line ${k + 1} of ${items.length} · ${esc(L.title || "")} · episode ${it.ep}${it.speaker ? " · " + esc(it.speaker) : ""}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>
+      ${it.note ? `<p class="center" style="margin:.5rem 0 0">${esc(it.note)}</p>` : ""}`;
+    gPanel(head() + `<p class="center mute" style="margin-top:1rem">Listen…</p>`);
+    let ok = await play(it.id, "head"); if (!live()) return;
+    if (ok !== true) { gPanel(head() + `<p class="center">The clip could not play: ${esc(ok)}</p><div class="center">${big("Skip it ›")}</div>`); await act(); if (!live()) return; continue; }
+    let heardAt = Date.now();
+    for (;;) {
+      gPanel(head() + `${msg}<p class="center" style="margin-top:.9rem">What comes next? Say it.</p>
+        <div class="center">${big("🎙 Say it")} <button style="margin-left:.4rem" onclick="lineAct('again')">🔁 Again</button> <button class="small" style="margin-left:.4rem" onclick="lineAct('idk')">No idea</button></div>
+        <div class="row small" style="gap:.4rem;justify-content:center;margin-top:.6rem"><input id="lnType" placeholder="or type it" style="min-width:14rem" onkeydown="if (event.key === 'Enter') lineAct('type')"><button onclick="lineAct('type')">OK</button></div>
+        <div class="center" style="margin-top:.6rem"><button class="small" onclick="lineAct('quit')">Stop for now</button></div>
+        <div class="talkKeys"><kbd>Space</kbd> say it · <kbd>R</kbd> again · <kbd>N</kbd> no idea</div>`);
+      msg = "";
+      const v = await act(); if (!live()) return;
+      if (v === "quit") { k = items.length; break; }
+      if (v === "again") { replays++; gPanel(head() + `<p class="center mute" style="margin-top:1rem">Listen…</p>`); await play(it.id, "head"); if (!live()) return; heardAt = Date.now(); continue; }
+      let body = null, latency = null;
+      if (v === "idk") body = {idk: true};
+      else if (v === "type") { const t = (($("lnType") || {}).value || "").trim(); if (!t) { msg = `<p class="center small">Type it first, or press Say it.</p>`; continue; } body = {typed: t}; latency = Date.now() - heardAt; }
+      else {
+        const rec = await sceneRecord(me, t => gPanel(head() + `<div class="center" style="margin-top:.9rem">${big(`■ Done · ${Math.floor(t)} s`)}</div><div class="talkKeys"><kbd>Space</kbd></div>`), 15000);
+        if (!live()) return;
+        if (!rec || rec.error || !rec.blob) { msg = `<p class="center small">${esc((rec && rec.error) || "Nothing was recorded.")}</p>`; continue; }
+        latency = rec.t0 - heardAt;
+        gPanel(head() + `<p class="center mute" style="margin-top:1rem">Listening to it…</p>`);
+        body = {wav: await wav16k(rec.blob)};
+      }
+      let r; try { r = await api("/api/line/judge", {id: it.id, dry: CHK_DRY, ...body}); } catch (e) { r = {error: String(e)}; }
+      if (!live()) return;
+      if (r.error && !r.verdict) { msg = `<p class="center small">${esc(r.error)}</p>`; continue; }
+      if (r.verdict === "silent" && !body.idk) { msg = `<p class="center small">Nothing was heard. Say it again.</p>`; continue; }
+      tr = {verdict: r.verdict, ja: r.ja || "", typed: body.typed || "", onset_s: r.onset_s, word_s: r.word_s, clip: r.clip || "", rival: r.rival || null, by_sound: !!r.by_sound,
+        latency_ms: latency == null ? null : Math.round(Math.max(0, latency) + (r.onset_s || 0) * 1000), replays};
+      rv = r; break;
+    }
+    if (!tr) break;
+    tally[tr.verdict === "match" ? "match" : ["rival", "close"].includes(tr.verdict) ? "near" : "not"]++;
+    api("/api/line/save", {...ps, id: it.id, tries: [tr], replays, dry: CHK_DRY}).catch(() => {});
+    const [lab, col] = VERD[tr.verdict] || VERD.other;
+    const rest = rv.line.slice(rv.before.length), tg = rv.target && rest.startsWith(rv.target) ? rv.target : "";
+    const lineHtml = `<div class="review-word jp center" style="font-size:1.4rem;line-height:2;margin-top:.5rem">${esc(rv.before)}<b style="color:var(--acc)">${esc(tg)}</b>${esc(rest.slice(tg.length))}</div>`;
+    const said = tr.ja || tr.typed;
+    const reveal = playing => gPanel(head() + `<div class="center" style="font-size:1.15rem;color:${col};margin-top:.6rem">${lab}${said ? ` <span class="small mute">· you said: <span class="jp">${esc(said)}</span></span>` : ""}</div>
+      ${lineHtml}<div class="center small mute">${playing ? "the rest of the line…" : `episode ${rv.ep}, ${esc(rv.at)}`}</div>
+      <div class="center" style="margin-top:.9rem"><button onclick="lineAct('full')">▶ The whole line</button> ${big(k + 1 < items.length ? "Next line ›" : "Finish ›")}</div>
+      <div class="talkKeys"><kbd>Space</kbd> next · <kbd>R</kbd> the whole line</div>`);
+    reveal(true); await play(it.id, "tail"); if (!live()) return;
+    for (;;) {
+      reveal(false);
+      const v = await act(); if (!live()) return;
+      if (v === "full" || v === "again") { await play(it.id, "full"); if (!live()) return; continue; }
+      if (v === "quit") k = items.length;
+      break;
+    }
+  }
+  if (!live()) return;
+  const n = tally.match + tally.near + tally.not;
+  return blockDone(title, `<div class="talkStats" style="margin:.6rem auto">
+      <div><b style="color:var(--ok)">${tally.match}</b><span>came</span></div>
+      <div><b>${tally.near}</b><span>close</span></div>
+      <div><b style="color:var(--bad)">${tally.not}</b><span>not yet</span></div></div>
+    <p class="center small mute">${n} line${n === 1 ? "" : "s"}. The Tutor chat reads each one.</p>`, ps);
+}
+async function dayClerk(b) {
+  stopAll(); talkCss(); const me = runId; running = true; const live = () => me === runId;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/clerk");
+  const title = b.title || "Clerk lines at full speed"; $("chkTitle").textContent = title;
+  const cb = b.clerk || {}, items = cb.items || [], ps = b.plan ? {plan: b.plan, step: b.step} : {}, slow = cb.slow || 0.7;
+  if (!items.length) return blockDone(title, `<p class="center">No lines left for this step.</p>`, ps);
+  const big = lab => `<button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()">${lab}</button>`;
+  const act = () => new Promise(res => { window.clerkAct = v => res(v); window.talkToggle = () => res("say"); talkAbort = () => res("quit");
+    talkKey = ev => { if (ev.code === "Space") { ev.preventDefault(); res("say"); } else if (ev.code === "KeyN") res("idk"); }; });
+  const play = async (text, rate) => {
+    try {
+      const r = await fetch("/api/clerk/wav", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, rate})});
+      if (!r.ok) throw new Error((await r.json()).error);
+      const a = new Audio(URL.createObjectURL(await r.blob()));
+      await new Promise(res => { a.onended = res; a.onerror = res; a.play().catch(res); });
+      return true;
+    } catch (e) { return String(e.message || e); }
+  };
+  const VERD = {caught: ["✓ caught", "var(--ok)"], partly: ["◐ partly", "var(--acc)"], missed: ["✗ missed", "var(--bad)"]};
+  const tally = {caught: 0, slow: 0, missed: 0};
+  let quit = false;
+  for (let k = 0; k < items.length && live() && !quit; k++) {
+    const it = items[k], tries = [];
+    const head = () => `<div class="small mute center">Line ${k + 1} of ${items.length} · ${esc(it.scene || "")}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>`;
+    const answerUi = (speed, msg = "") => head() + `${msg}<p class="center">${speed < 1 ? "Slower this time." : "Once, at full speed."} What did it mean? Say it (English is fine), or type it.</p>
+      <div class="center">${big("🎙 Say it")} <button class="small" style="margin-left:.6rem" onclick="clerkAct('idk')">No idea</button></div>
+      <div class="row small" style="gap:.4rem;justify-content:center;margin-top:.6rem"><input id="clType" placeholder="or type what it meant" style="min-width:18rem" onkeydown="if (event.key === 'Enter') clerkAct('type')"><button onclick="clerkAct('type')">OK</button></div>
+      <div class="center" style="margin-top:.6rem"><button class="small" onclick="clerkAct('quit')">Stop for now</button></div>
+      <div class="talkKeys"><kbd>Space</kbd> say it · <kbd>N</kbd> no idea</div>`;
+    const ask = async speed => {  // play once at this speed, take one answer -> a try, or null to stop
+      gPanel(head() + `<p class="center mute">Listen…</p>`);
+      const ok = await play(it.ja, speed); if (!live()) return null;
+      if (ok !== true) { gPanel(head() + `<p class="center">The Japanese voice could not play: ${esc(ok)}</p>`); await new Promise(r => setTimeout(r, 2500)); return null; }
+      const heardAt = Date.now(); let msg = "";
+      for (;;) {
+        gPanel(answerUi(speed, msg)); msg = "";
+        const v = await act(); if (!live()) return null;
+        if (v === "quit") return null;
+        let body = null, latency = (Date.now() - heardAt) / 1000;
+        if (v === "idk") body = {idk: true};
+        else if (v === "type") { const t = (($("clType") || {}).value || "").trim(); if (!t) { msg = `<p class="center small">Type it first, or press Say it.</p>`; continue; } body = {typed: t}; }
+        else if (v === "say") {
+          const rec = await sceneRecord(me, t => gPanel(head() + `<div class="center" style="margin-top:.8rem">${big(`■ Done · ${Math.floor(t)} s`)}</div><div class="talkKeys"><kbd>Space</kbd></div>`), 20000);
+          if (!live()) return null;
+          if (!rec || rec.error || !rec.blob) { msg = `<p class="center small">${esc((rec && rec.error) || "Nothing was recorded.")}</p>`; continue; }
+          latency = Math.max(0, (rec.t0 - heardAt) / 1000);
+          gPanel(head() + `<p class="center mute">Listening to it…</p>`);
+          body = {wav: await wav16k(rec.blob)};
+        }
+        if (!body) continue;
+        let r; try { r = await api("/api/clerk/judge", {id: it.id, ...body}); } catch (e) { r = {error: String(e)}; }
+        if (!live()) return null;
+        if (r.error) { msg = `<p class="center small">${esc(r.error)}</p>`; continue; }
+        return {speed, verdict: r.verdict, said: r.said || "", latency: Math.round(latency * 10) / 10, by: r.by, why: r.why || ""};
+      }
+    };
+    const t1 = await ask(1.0); if (!t1) { quit = true; break; }
+    tries.push(t1);
+    if (t1.verdict !== "caught") {
+      const [lab, col] = VERD[t1.verdict];
+      gPanel(head() + `<div class="center" style="font-size:1.2rem;color:${col}">${lab}${t1.said ? ` <span class="small mute">· you said: ${esc(t1.said)}</span>` : ""}</div>
+        <div class="center" style="margin-top:.8rem">${big(`🐢 Hear it slower`)} <button class="small" style="margin-left:.6rem" onclick="clerkAct('show')">Show me the line</button></div><div class="talkKeys"><kbd>Space</kbd> slower</div>`);
+      const v = await act(); if (!live()) return;
+      if (v === "quit") { quit = true; }
+      else if (v === "say") { const t2 = await ask(slow); if (!t2) quit = true; else tries.push(t2); }
+    }
+    const fin = tries[tries.length - 1];
+    tally[tries[0].verdict === "caught" ? "caught" : fin.verdict === "caught" ? "slow" : "missed"]++;
+    api("/api/clerk/save", {...ps, id: it.id, tries, dry: CHK_DRY}).catch(() => {});
+    if (quit) break;
+    gPanel(head() + `<div class="center">${tries.map(t => `<span style="color:${VERD[t.verdict][1]};margin:0 .4rem">${t.speed < 1 ? "🐢 " : ""}${VERD[t.verdict][0]}</span>`).join(" → ")}</div>
+      <div class="review-word jp center" style="font-size:1.35rem;line-height:2;margin-top:.6rem;cursor:pointer" onclick="say(this.dataset.j, 0.9)" data-j="${esc(it.ja)}">${esc(it.ja)} <span style="font-size:1rem">🔊</span></div>
+      <div class="center small mute">${esc(it.kana || "")}</div><div class="center" style="margin-top:.3rem">${esc(it.en || "")}</div>
+      ${fin.why ? `<div class="center small mute" style="margin-top:.3rem">${esc(fin.why)}</div>` : ""}
+      <div class="center" style="margin-top:1rem">${big(k + 1 < items.length ? "Next line ›" : "Finish ›")}</div><div class="talkKeys"><kbd>Space</kbd></div>`);
+    const v = await act(); if (!live()) return;
+    if (v === "quit") break;
+  }
+  if (!live()) return;
+  const n = tally.caught + tally.slow + tally.missed;
+  return blockDone(title, `<div class="talkStats" style="margin:.6rem auto">
+      <div><b style="color:var(--ok)">${tally.caught}</b><span>caught at full speed</span></div>
+      <div><b>${tally.slow}</b><span>caught when slower</span></div>
+      <div><b style="color:var(--bad)">${tally.missed}</b><span>missed</span></div></div>
+    <p class="center small mute">${n} line${n === 1 ? "" : "s"}. The Tutor chat reads each one.</p>`, ps);
 }
 // Say it from the English (#131, Tutor chat request #5): chosen words, each asked from its English cue or from a
 // story line with the word left out. "Not sure" (H) climbs the ladder: the first sound, how many sounds, two choices,
@@ -3088,6 +3397,325 @@ function leverAsk(sp, extra) {  // extra: [{code, name, label}] -> resolves {ext
   });
 }
 function gPanelAppend(html) { const el = $(panelId); if (el) el.insertAdjacentHTML("beforeend", html); }
+// #15 (Tutor chat request 15): a rehearsed scene. The same exchange `repeat` times, each with less time, then once varied.
+// The mic opens as soon as the other side has spoken, so his onset is measured (#16); Space ends his turn.
+// #172 "Talk it out" (to_build 19): talk to one prompt for up to 2 minutes. Nobody answers and nothing is scored; each
+// ramble is kept (audio, Whisper's reading, the pauses in place) for the Tutor chat, who reads them and answers in the chat.
+async function dayRamble(b) {
+  stopAll(); talkCss(); const me = runId; running = true; const live = () => me === runId;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/ramble");
+  const title = b.title || "Talk it out"; $("chkTitle").textContent = title;
+  const rb = b.ramble || {}, ps = b.plan ? {plan: b.plan, step: b.step} : {}, P = rb.prompts || [], want = b.plan ? rb.n || 3 : 0, maxS = rb.seconds || 90;
+  if (!P.length) return blockDone(title, `<p class="center">No prompts yet: the Tutor chat's plan (or content/ja/ramble.json) needs some.</p>`);
+  let kept = b.ramble_done || 0, k = kept, quit = false;
+  window.rambleQuit = () => { quit = true; if (talkAbort) talkAbort(); };
+  const tap = en => en ? ` <span class="small" style="cursor:pointer;text-decoration:underline dotted" onclick="this.textContent=this.dataset.e" data-e="${esc(en)}">English?</span>` : "";
+  const big = (lab, on = true) => `<button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()" ${on ? "" : "disabled"}>${lab}</button>`;
+  while (live() && !quit) {
+    const p = P[k % P.length];
+    const head = () => `<div class="small mute center">${kept} kept${want ? ` of ${want}` : ""}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>
+      <div class="review-word jp" style="font-size:1.45rem;line-height:2.2;cursor:pointer;margin-top:.6rem" onclick="say(this.dataset.j, 0.9)" data-j="${esc(p.ja)}" title="Hear it">${p.ruby || esc(p.ja)} <span style="font-size:1rem">🔊</span></div><div class="center small mute">${tap(p.en)}</div>`;
+    gPanel(head() + `<p class="center">Talk about it for up to ${maxS} s. Nobody answers and nothing is scored: keep going, start again, use English where a word won't come.</p>
+      <div class="center">${big("Start ›")} <button class="small" style="margin-left:.6rem" onclick="rambleQuit()">Done for now</button></div><div class="talkKeys"><kbd>Space</kbd></div>`);
+    await talkRecordGate(me); if (!live() || quit) break;
+    const rec = await sceneRecord(me, t => gPanel(head() + `<div class="center" style="margin-top:.8rem">${big(`■ Done · ${Math.floor(t)} s`)}
+      <span class="small mute" style="margin-left:.8rem">${Math.max(0, Math.ceil(maxS - t))} s left</span></div><div class="talkKeys"><kbd>Space</kbd></div>`), maxS * 1000);
+    if (!live() || quit || !rec) break;
+    if (rec.error) { gPanel(head() + `<p class="center">${esc(rec.error)}</p>`); await new Promise(r => setTimeout(r, 2500)); break; }
+    if (!rec.blob) continue;
+    gPanel(head() + `<p class="center mute">Keeping it…</p>`);
+    let r; try { r = await api("/api/talk/ramble", {...ps, wav: await wav16k(rec.blob), prompt: {id: p.id, ja: p.ja, en: p.en}, dry: CHK_DRY}); } catch (e) { r = {error: String(e)}; }
+    if (!live()) return;
+    const msg = r.error ? `Could not keep it: ${esc(r.error)}` : r.spoke === false ? "Nothing was heard in that one, so it doesn't count." : "";
+    if (!msg) { kept++; k++; }
+    gPanel(msg ? head() + `<p class="center">${msg}</p><div class="center">${big("Again ›")} <button class="small" style="margin-left:.6rem" onclick="rambleQuit()">Done for now</button></div>`
+      : `<div class="doneBanner">kept ✓${r.dry ? " (dry run)" : ""}</div><div class="center small mute">${kept} kept${want ? ` of ${want}` : ""}</div>
+      <div class="center" style="margin-top:1rem">${big("Another ›")} <button class="small" style="margin-left:.6rem" onclick="rambleQuit()">Done for now</button></div><div class="talkKeys"><kbd>Space</kbd></div>`);
+    await talkRecordGate(me);
+  }
+  window.rambleQuit = null; if (!live()) return;
+  return blockDone(title, `<p class="center">${kept} kept. The Tutor chat reads them and answers in the chat.</p>`, {...ps, kept});
+}
+// #22 (to_build 22; ): free
+// Talk it out is a list he browses by group (✓ = talked about), any prompt, ‹ › to move, "Add more" to keep going on
+// the same answer (a second clip, kept with the first), and prompts of his own (his file, ✕ removes one of his).
+// #185 (to_build 23.3, JOURNEY Stage B): a field report after an encounter. Record (up to 15 min), bring in a recording
+// made elsewhere (the phone's own recorder), or type it; a place if he wants one. Read in English and Japanese, kept
+// whole for the Tutor chat. He sees what was heard, so he can add to it. Nothing scored.
+// #189 (to_build 23.5): the scene board. Gate 1's ten trip scenes on one screen, each with its latest surprise
+// (varied) run: which goals he handled. A view only: nothing is asked or kept here.
+async function freeBoard() {
+  stopAll(); talkCss(); running = false;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/board");
+  const title = "🗾 Scene board"; $("chkTitle").textContent = title;
+  let B; try { B = await api("/api/scene/board", {}); } catch (e) { return gPanel(`<p class="center">${esc(String(e))}</p>`); }
+  const MARK = {handled: ["✓", "var(--ok)", "handled"], after_askback: ["✓", "#b7791f", "after an ask-back"], not_reached: ["✗", "var(--accent)", "not reached"], open: ["○", "var(--mute)", "open"]};
+  const card = s => {
+    const L = s.latest, state = !L ? "not tried" : L.passed ? "pass" : "not yet";
+    const col = !L ? "var(--line)" : L.passed ? "var(--ok)" : "#b7791f";
+    const goals = L ? L.goals.map(g => { const m = MARK[g.status] || MARK.open; return `<div class="small" title="${esc(m[2])}"><span style="color:${m[1]};display:inline-block;width:1.1rem">${m[0]}</span>${esc(g.goal)}</div>`; }).join("") : "";
+    return `<div style="border:1px solid var(--line);border-left:5px solid ${col};border-radius:10px;padding:.6rem .8rem;min-height:6.5rem">
+      <div class="row" style="align-items:baseline;gap:.4rem"><b>${esc(s.name)}</b><span class="jp small mute">${esc(s.name_ja)}</span>
+        <span class="small" style="margin-left:auto;color:${L ? col : "var(--mute)"};font-weight:600">${state}</span></div>
+      ${L ? `<div class="small mute" style="margin:.15rem 0 .35rem">${L.handled} of ${L.of} goals · ${esc(L.at.slice(5, 10))}${L.after_askback ? ` · ${L.after_askback} after an ask-back` : ""}${L.english ? ` · English in ${L.english} turn${L.english > 1 ? "s" : ""} (a guess)` : ""}</div>${goals}`
+          : `<div class="small mute" style="margin-top:.3rem">${s.drilled_runs ? `${s.drilled_runs} practice run${s.drilled_runs > 1 ? "s" : ""}, no surprise run yet` : "Not tried yet."}</div>`}
+      ${L && s.drilled_runs ? `<div class="small mute" style="margin-top:.3rem">${s.drilled_runs} practice run${s.drilled_runs > 1 ? "s" : ""} (not counted)</div>` : ""}</div>`;
+  };
+  const dots = B.scenes.map(s => `<span title="${esc(s.name)}" style="display:inline-block;width:.9rem;height:.9rem;border-radius:50%;margin:0 .12rem;background:${!s.latest ? "transparent" : s.latest.passed ? "var(--ok)" : "#e9c46a"};border:2px solid ${s.latest && s.latest.passed ? "var(--ok)" : "var(--line)"}"></span>`).join("");
+  gPanel(`<div class="center" style="margin:.4rem 0 1rem"><div style="font-size:2.2rem;font-weight:700">${B.passed} <span class="mute" style="font-size:1.2rem;font-weight:400">of ${B.of} scenes pass</span></div>
+      <div style="margin:.4rem 0">${dots}</div>
+      <div class="small mute">Trip-ready: ${B.trip_ready} of ${B.of}. A scene passes on its latest surprise run: ${Math.round(B.rule.handled_share * 100)}% of its goals handled, at most ${B.rule.max_after_askback} after an ask-back, no English.</div></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:.6rem">${B.scenes.map(card).join("")}</div>
+    <div class="small mute center" style="margin-top:.8rem">✓ handled · <span style="color:#b7791f">✓</span> after an ask-back · ✗ not reached. Practice runs and runs done in easier mode don't count here.</div>
+    <div class="center" style="margin-top:.8rem"><button onclick="goHome()">Home</button></div>`);
+}
+async function freeField() {
+  stopAll(); talkCss(); const me = runId; running = true; const live = () => me === runId;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/field");
+  const title = "📍 Field report"; $("chkTitle").textContent = title;
+  let P; try { P = await api("/api/field/places", {}); } catch (e) { return blockDone(title, `<p class="center">${esc(String(e))}</p>`); }
+  let where = "", lastId = null, kept = 0, msg = "";
+  const big = lab => `<button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()">${lab}</button>`;
+  const act = () => new Promise(res => { window.fieldAct = v => res(v); window.talkToggle = () => res("rec"); talkAbort = () => res("quit");
+    talkKey = ev => { if (ev.code === "Space" && !(ev.target && ["INPUT", "TEXTAREA"].includes(ev.target.tagName))) { ev.preventDefault(); res("rec"); } }; });
+  window.fieldWhere = w => { where = where === w ? "" : w; document.querySelectorAll("#fdPlaces button").forEach(x => x.classList.toggle("main", x.dataset.w === where)); };
+  window.fieldFile = el => { const f = el.files && el.files[0]; if (f) window.fieldAct({file: f}); };
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const save = async body => {
+    gPanel(`<p class="center mute">Reading it… a long one takes a while.</p>`);
+    let r; try { r = await api("/api/field/save", {...body, where, dry: CHK_DRY, ...(lastId ? {continues: lastId} : {})}); } catch (e) { r = {error: String(e)}; }
+    if (!live()) return null;
+    if (r.error) { msg = `<p class="center small">${esc(r.error)}</p>`; return null; }
+    kept++; lastId = r.id; return r.row || {};
+  };
+  for (;;) {
+    gPanel(`${msg}<p class="center">${lastId ? "Add more to the same report:" : "What happened, what they said, what you didn't catch. Any language, as long as you need."}</p>
+      ${lastId ? "" : `<p class="center small mute" style="margin-top:-.4rem">Talk it through as you go: long silences read badly.</p>`}
+      <div id="fdPlaces" class="row small" style="gap:.3rem;justify-content:center;flex-wrap:wrap;margin:.4rem 0">${(P.places || []).map(w => `<button class="${w === where ? "main" : ""}" data-w="${esc(w)}" onclick="fieldWhere(this.dataset.w)">${esc(w)}</button>`).join("")}</div>
+      <div class="center" style="margin-top:.6rem">${big("🎙 Record")}</div>
+      <div class="center small" style="margin-top:.6rem"><label style="cursor:pointer;text-decoration:underline dotted">📁 Use a recording from elsewhere<input type="file" accept="audio/*,video/*" style="display:none" onchange="fieldFile(this)"></label></div>
+      <div class="center" style="margin-top:.6rem"><textarea id="fdType" rows="3" style="width:min(36rem,90%)" placeholder="or type it"></textarea><br><button class="small" onclick="fieldAct('type')">Keep what I typed</button></div>
+      <div class="center" style="margin-top:.8rem"><button class="small" onclick="fieldAct('quit')">${kept ? "Done" : "Not now"}</button></div>
+      <div class="talkKeys"><kbd>Space</kbd> record</div>`);
+    msg = "";
+    const v = await act(); if (!live()) return;
+    if (v === "quit") break;
+    let row = null;
+    if (v === "type") {
+      const t = (($("fdType") || {}).value || "").trim();
+      if (!t) { msg = `<p class="center small">Type it first, or press Record.</p>`; continue; }
+      row = await save({typed: t, source: "typed"});
+    } else if (v && v.file) {
+      gPanel(`<p class="center mute">Opening ${esc(v.file.name)}…</p>`);
+      let w; try { w = await wav16k(v.file); } catch { msg = `<p class="center small">That file couldn't be opened as sound.</p>`; continue; }
+      if (!live()) return;
+      if (w.length * 0.75 / 32000 > 20 * 60) { msg = `<p class="center small">That one is over 20 minutes: cut it shorter first.</p>`; continue; }
+      const m = new Date(v.file.lastModified), pad = n => String(n).padStart(2, "0");
+      row = await save({wav: w, source: "file", file: v.file.name,
+        recorded: `${m.getFullYear()}-${pad(m.getMonth() + 1)}-${pad(m.getDate())}T${pad(m.getHours())}:${pad(m.getMinutes())}`});
+    } else if (v === "rec") {
+      const rec = await sceneRecord(me, t => gPanel(`<div class="center" style="margin-top:.8rem">${big(`■ Done · ${mmss(t)}`)}</div><div class="talkKeys"><kbd>Space</kbd> stop · up to 15 min</div>`), 15 * 60 * 1000);
+      if (!live()) return;
+      if (!rec || rec.error || !rec.blob) { msg = `<p class="center small">${esc((rec && rec.error) || "Nothing was recorded.")}</p>`; continue; }
+      row = await save({wav: await wav16k(rec.blob), source: "mic"});
+    }
+    if (!live()) return;
+    if (!row) continue;
+    gPanel(`<div class="center" style="color:var(--ok)">✓ Kept${CHK_DRY ? " (dry run: not really)" : ""}${row.seconds ? ` · ${mmss(row.seconds)}` : ""}</div>
+      ${row.en ? `<p class="small" style="max-width:40rem;margin:.6rem auto"><span class="mute">Heard as English:</span> ${esc(row.en)}</p>` : ""}
+      ${row.ja ? `<p class="small jp" style="max-width:40rem;margin:.4rem auto"><span class="mute">Heard as Japanese:</span> ${esc(row.ja)}</p>` : ""}
+      ${row.typed ? `<p class="small" style="max-width:40rem;margin:.4rem auto"><span class="mute">Typed:</span> ${esc(row.typed)}</p>` : ""}
+      <div class="center" style="margin-top:.8rem"><button class="main" onclick="fieldAct('more')">Add more</button> <button onclick="fieldAct('quit')">Done</button></div>`);
+    const n = await act(); if (!live()) return;
+    if (n === "quit") break;
+    if (n === "rec") continue;  // Space on this screen = add more
+  }
+  if (!live()) return;
+  return blockDone(title, `<p class="center small mute">${kept ? `${kept} piece${kept === 1 ? "" : "s"} kept for the Tutor chat.` : "Nothing kept."}</p>`);
+}
+async function freeRamble() {
+  stopAll(); talkCss(); const me = runId; running = true; const live = () => me === runId;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/ramble");
+  $("chkTitle").textContent = "Talk it out";
+  let data; try { data = await api("/api/talk/ramble/prompts", {}); } catch (e) { return blockDone("Talk it out", `<p class="center">${esc(String(e))}</p>`); }
+  const maxS = data.seconds || 90;
+  let P = data.prompts || [], cur = -1, kept = 0, lastId = null, note = "";
+  const tap = en => en ? ` <span class="small" style="cursor:pointer;text-decoration:underline dotted" onclick="this.textContent=this.dataset.e" data-e="${esc(en)}">English?</span>` : "";
+  const big = lab => `<button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()">${lab}</button>`;
+  const typing = ev => ev.target && ["INPUT", "TEXTAREA"].includes(ev.target.tagName);
+  const act = () => new Promise(res => {
+    window.rambleAct = v => res(v); window.talkToggle = () => res("start"); talkAbort = () => res("quit");
+    talkKey = ev => {
+      if (typing(ev)) { if (ev.code === "Enter") { ev.preventDefault(); res("add"); } return; }
+      if (ev.code === "Space") { ev.preventDefault(); res("start"); }
+      else if (ev.code === "ArrowRight") res("next"); else if (ev.code === "ArrowLeft") res("prev");
+    };
+  });
+  const groups = () => [...new Set(P.map(p => p.group || "more"))];
+  const chip = (p, i) => `<span style="cursor:pointer;display:inline-block;border:1px solid ${p.done ? "var(--ok)" : "#bbb"};border-radius:1rem;padding:.2rem .7rem;margin:.2rem .25rem;font-size:1.02rem" onclick="rambleAct(${i})" title="${esc(p.en || "")}">${p.done ? `<span style="color:var(--ok)">✓${p.done > 1 ? p.done : ""}</span> ` : ""}<span class="jp">${esc(p.ja)}</span>${p.mine ? ` <span class="small" onclick="event.stopPropagation(); rambleAct('rm:${p.id}')" title="Remove this prompt of yours">✕</span>` : ""}</span>`;
+  const listHtml = () => groups().map(g => `<h3 class="nbH" style="margin:.8rem 0 .3rem">${esc(g)}</h3><div style="margin:0">${P.map((p, i) => (p.group || "more") === g ? chip(p, i) : "").join("")}</div>`).join("");
+  try {
+    while (live()) {
+      if (cur < 0) {
+        gPanel(`<div class="small mute center">Pick any prompt · ✓ = talked about${kept ? ` · ${kept} kept now` : ""}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>${listHtml()}
+          <div class="row small" style="gap:.4rem;margin-top:1.1rem;align-items:center"><span>Add your own:</span><input id="rbJa" class="jp" placeholder="日本語で" style="flex:2"><input id="rbEn" placeholder="English (optional)" style="flex:1"><button onclick="rambleAct('add')">Add</button></div>
+          ${note ? `<div class="small center" style="margin-top:.4rem">${esc(note)}</div>` : ""}
+          <div class="center" style="margin-top:1rem"><button onclick="rambleAct('quit')">Done for now</button></div>`);
+        note = "";
+        const v = await act(); if (!live()) return;
+        if (v === "quit") break;
+        if (v === "add") {
+          const ja = ($("rbJa") || {}).value || "";
+          if (!ja.trim()) { note = "Type the prompt first."; continue; }
+          try { const r = await api("/api/talk/ramble/mine", {ja, en: ($("rbEn") || {}).value || "", dry: CHK_DRY}); if (r.error) note = r.error; else { P = r.prompts || P; note = "Added to 自分の · mine."; } } catch (e) { note = String(e); }
+          continue;
+        }
+        if (typeof v === "string" && v.startsWith("rm:")) {
+          if (!confirm("Remove this prompt of yours? What you said about it stays kept.")) continue;
+          try { const r = await api("/api/talk/ramble/mine", {remove: v.slice(3), dry: CHK_DRY}); P = r.prompts || P; } catch {}
+          continue;
+        }
+        if (typeof v === "number" && P[v]) { cur = v; lastId = null; }
+        continue;
+      }
+      const p = P[cur];
+      const head = () => `<div class="small mute center">${esc(p.group || "")}${p.done ? ` · ✓ ${p.done}×` : ""}${kept ? ` · ${kept} kept now` : ""}${CHK_DRY ? " · dry run" : ""}</div>
+        <div class="review-word jp" style="font-size:1.45rem;line-height:2.2;cursor:pointer;margin-top:.6rem" onclick="say(this.dataset.j, 0.9)" data-j="${esc(p.ja)}" title="Hear it">${p.ruby || esc(p.ja)} <span style="font-size:1rem">🔊</span></div><div class="center small mute">${tap(p.en)}</div>`;
+      gPanel(head() + `${note ? `<p class="center">${note}</p>` : ""}<p class="center">${lastId ? "Kept ✓ · more to say? It goes with the last one." : `Talk about it for up to ${maxS} s. Nobody answers and nothing is scored: keep going, start again, use English where a word won't come.`}</p>
+        <div class="center">${big(lastId ? "Add more ›" : "Start ›")}</div>
+        <div class="center" style="margin-top:.7rem"><button class="small" onclick="rambleAct('prev')">‹ Previous</button> <button class="small" onclick="rambleAct('list')">All prompts</button> <button class="small" onclick="rambleAct('next')">Next ›</button> <button class="small" style="margin-left:.6rem" onclick="rambleAct('quit')">Done for now</button></div>
+        <div class="talkKeys"><kbd>Space</kbd> ${lastId ? "add more" : "start"} · <kbd>←</kbd> <kbd>→</kbd> previous / next</div>`);
+      note = "";
+      const v = await act(); if (!live()) return;
+      if (v === "quit") break;
+      if (v === "list") { cur = -1; continue; }
+      if (v === "next" || v === "prev") { cur = (cur + (v === "next" ? 1 : P.length - 1)) % P.length; lastId = null; continue; }
+      if (v !== "start") continue;
+      const rec = await sceneRecord(me, t => gPanel(head() + `<div class="center" style="margin-top:.8rem">${big(`■ Done · ${Math.floor(t)} s`)}
+        <span class="small mute" style="margin-left:.8rem">${Math.max(0, Math.ceil(maxS - t))} s left</span></div><div class="talkKeys"><kbd>Space</kbd></div>`), maxS * 1000);
+      if (!live()) return;
+      if (!rec) continue;
+      if (rec.error) { note = esc(rec.error); continue; }
+      if (!rec.blob) continue;
+      gPanel(head() + `<p class="center mute">Keeping it…</p>`);
+      let r; try { r = await api("/api/talk/ramble", {wav: await wav16k(rec.blob), prompt: {id: p.id, ja: p.ja, en: p.en, group: p.group}, continues: lastId || undefined, dry: CHK_DRY}); } catch (e) { r = {error: String(e)}; }
+      if (!live()) return;
+      if (r.error) { note = `Could not keep it: ${esc(r.error)}`; continue; }
+      if (r.spoke === false) { note = "Nothing was heard in that one, so it doesn't count."; continue; }
+      kept++; p.done = (p.done || 0) + 1; lastId = r.id || null;
+    }
+  } finally { window.rambleAct = null; }
+  if (!live()) return;
+  return blockDone("Talk it out", `<p class="center">${kept} kept. The Tutor chat reads them and answers in the chat.</p>`);
+}
+// #175: the talk screens redraw every 250 ms while the mic is open, so a click (press, then release) could start on one
+// button and end on its replacement and be lost ("done talking sometimes doesn't respond"). These buttons act on the press.
+let talkPressAt = 0;
+const talkPressBtn = ev => ev.target && ev.target.closest ? ev.target.closest('button[onclick="talkToggle()"]') : null;
+document.addEventListener("pointerdown", ev => {
+  const b = talkPressBtn(ev); if (!b || b.disabled || ev.button !== 0) return;
+  talkPressAt = Date.now(); ev.preventDefault(); if (window.talkToggle) window.talkToggle();
+}, true);
+document.addEventListener("click", ev => { if (talkPressBtn(ev) && Date.now() - talkPressAt < 1500) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+function sceneRecord(me, onTick, maxMs = 60000) {
+  return new Promise(async res => {
+    let done = false, timer = null, maxT = null, t0 = 0;
+    const fin = v => { if (done) return; done = true; clearInterval(timer); clearTimeout(maxT); talkKey = null; talkAbort = null; res(v); };
+    const stop = async () => { const b = await recStop(); fin({blob: b, secs: (Date.now() - t0) / 1000, t0}); };
+    window.talkToggle = () => { if (me === runId && t0) stop(); };
+    talkKey = ev => { if (ev.code === "Space") { ev.preventDefault(); window.talkToggle(); } };
+    talkAbort = () => { recStop(); fin(null); };
+    await recStart(true); if (done) return;
+    if (!recorder) return fin({error: "The microphone did not open."});
+    t0 = Date.now(); onTick(0); timer = setInterval(() => onTick((Date.now() - t0) / 1000), 250); maxT = setTimeout(stop, maxMs);
+  });
+}
+async function dayScene(b) {
+  stopAll(); talkCss(); easeAudio = !!(today && today.eased); const me = runId; running = true; const live = () => me === runId;
+  if (!revSaved) revSaved = {doc, part};
+  part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
+  ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/scene");
+  const title = b.title || "Scene"; $("chkTitle").textContent = title;
+  const sc = b.scene || {}, ps = b.plan ? {plan: b.plan, step: b.step} : {}, runs = sc.runs || 0;
+  if (!sc.opening || !runs) return blockDone(title, `<p class="center">This scene has no opening line: the Tutor chat's plan needs one.</p>`);
+  const tap = (en, lab = "English?") => en ? ` <span class="small" style="cursor:pointer;text-decoration:underline dotted" onclick="this.textContent=this.dataset.e" data-e="${esc(en)}">${lab}</span>` : "";
+  const head = `<div class="jp center" style="font-size:1.2rem;line-height:1.9">${esc(sc.situation)}${tap(sc.situation_en)}</div>
+    <div class="center small mute">you: ${esc(sc.his_role)} · them: ${esc(sc.partner_role)} · <b>goal:</b> ${esc(sc.goal)}</div>`;
+  const KIND = {askback: "they didn't follow you", prompt: "they're pointing at something to fix", repeat: "again, slower"};
+  const lineHtml = l => `<div class="review-word jp" style="font-size:1.45rem;line-height:2.2;cursor:pointer;margin-top:.6rem" onclick="say(this.dataset.j, 0.9)" data-j="${esc(l.ja)}" title="Hear it again">${l.ruby || esc(l.ja)} <span style="font-size:1rem">🔊</span></div>
+    <div class="center small mute">${KIND[l.kind] ? `<b>${KIND[l.kind]}</b> · ` : ""}${tap(l.en)}</div>`;
+  const results = [];
+  let quit = false; window.sceneQuit = () => { quit = true; if (talkAbort) talkAbort(); };
+  for (let k = b.runs_done || 0; k < runs && live() && !quit; k++) {
+    const varied = k >= sc.repeat, budget = sc.budgets[k], hist = [], turns = [];
+    // #176: this run's small goals, each open / ✓ handled / ✓ after an ask-back; the partner raises them one per line
+    let gs = ((sc.run_goals || [])[k] || []).map(g => ({goal: g, status: "open", asked: false}));
+    const GMARK = {open: "○", handled: "✓", after_askback: "✓ after an ask-back", not_reached: "✗"};
+    const goalsHtml = () => gs.length ? `<div class="spine" style="margin:.35rem 0;justify-content:center">${gs.map(g =>
+      `<span class="${g.status === "open" ? "" : g.status === "not_reached" ? "" : "done"}" title="${esc(GMARK[g.status] || "")}">${g.status === "open" ? "○" : g.status === "not_reached" ? "✗" : "✓"} ${esc(g.goal)}</span>`).join("")}</div>` : "";
+    const top = () => `<div class="small mute">Run ${k + 1} of ${runs}${varied ? " · <b>varied</b>: they'll say it differently" : k ? " · the same scene, less time" : ""}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>${goalsHtml()}`;
+    gPanel(head + top() + `<p class="center">${budget} seconds for the whole exchange.${k ? "" : " They speak first; your mic opens when they finish. Space ends your turn."}</p>
+      <div class="center"><button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()">Start ›</button></div><div class="talkKeys"><kbd>Space</kbd></div>`);
+    await talkRecordGate(me); if (!live() || quit) break;
+    const t0 = Date.now(), left = () => Math.max(0, budget - (Date.now() - t0) / 1000);
+    let line, reached = false, ended = "", mine = "";
+    try { line = await api("/api/talk/scene", {scene: sc, start: true, vary: varied, goals: gs, dry: CHK_DRY}); } catch (e) { line = {error: String(e)}; }
+    while (live() && !quit) {
+      if (line.error) { ended = "partner"; gPanel(head + top() + `<p class="center">The other side could not answer: ${esc(line.error)}</p>`); await new Promise(r => setTimeout(r, 2000)); break; }
+      if (!line.inHist) { hist.push({who: "partner", ja: line.ja}); line.inHist = true; }  // once, even when his turn is retried
+      const view = (t, on) => gPanel(head + top() + lineHtml(line) + mine +
+        `<div class="center" style="margin-top:.8rem"><button class="main" style="font-size:1.1rem;padding:.5rem 1.4rem" onclick="talkToggle()" ${on ? "" : "disabled"}>${on ? `■ Done · ${Math.floor(t)} s` : "listen…"}</button>
+        <span class="small mute" style="margin-left:.8rem">${Math.ceil(left())} s left</span> <button class="small" onclick="sceneQuit()" style="margin-left:.6rem">End this run</button></div>`);
+      view(0, false);
+      await say(line.ja, line.slow ? slowRate() : varied && sc.faster ? 1.05 : 0.9); if (!live() || quit) break;
+      if (line.goal_reached) { reached = true; break; }
+      if (!left()) { ended = "time"; break; }
+      if (turns.length >= sc.max_turns) { ended = "turns"; break; }
+      const said = Date.now(), rec = await sceneRecord(me, t => view(t, true));
+      if (!live() || quit || !rec) break;
+      if (rec.error) { ended = "mic"; gPanel(head + top() + `<p class="center">${esc(rec.error)}</p>`); await new Promise(r => setTimeout(r, 2500)); break; }
+      if (!rec.blob) { gPanel(head + top() + `<p class="center">Nothing was recorded. Again.</p>`); await new Promise(r => setTimeout(r, 1500)); continue; }
+      view(0, false); gPanelAppend(`<p class="center mute">Listening to it…</p>`);
+      let r; try { r = await api("/api/talk/snag", {wav: await wav16k(rec.blob), prompt: "scene_" + sc.id, round: turns.length + 1, dry: CHK_DRY, targets: [], lead: (rec.t0 - said) / 1000}); } catch (e) { r = {error: String(e)}; }
+      if (!live() || quit) break;
+      if (r.error) { gPanel(head + top() + `<p class="center">Could not hear it: ${esc(r.error)}. Say it again.</p>`); await new Promise(res => setTimeout(res, 1800)); continue; }
+      const fl = (r.stats || {}).fluency || {};
+      turns.push({partner: {ja: line.ja, en: line.en, kind: line.kind, by: line.by, why: line.why}, him: {ja: r.ja, en: r.en, clip: r.clip || "", fluency: fl}});
+      hist.push({who: "him", ja: r.ja});
+      mine = `<div class="center jp" style="margin-top:.7rem;font-size:1.1rem">you: ${esc(r.ja || "…")}</div>`;
+      try { line = await api("/api/talk/scene", {scene: sc, history: hist, heard: r.ja, heard_en: r.en, vary: varied, goals: gs, dry: CHK_DRY}); } catch (e) { line = {error: String(e)}; }
+      if (line && line.goals) gs = line.goals;
+    }
+    if (gs.length) { gs = gs.map(g => g.status === "open" ? {...g, status: "not_reached"} : g); reached = gs.every(g => g.status !== "not_reached"); }
+    if (!live()) return;
+    if (quit && !ended) ended = "left";
+    const secs = (Date.now() - t0) / 1000, on = turns.map(t => t.him.fluency.onset).filter(x => x != null);
+    const sum = {reached, secs, turns: turns.length, goals_done: gs.filter(g => g.status !== "not_reached").length, goals_n: gs.length, askbacks: turns.slice(1).concat([{partner: line}]).filter(t => t.partner && t.partner.kind === "askback").length,
+      onset: on.length ? on.reduce((a, x) => a + x, 0) / on.length : null, freezes: turns.reduce((a, t) => a + (t.him.fluency.freezes || 0) + (t.him.fluency.freeze_at_start ? 1 : 0), 0)};
+    results.push({k, varied, budget, ...sum});
+    if (turns.length) api("/api/talk/scene/save", {  // a run with no turn of his (mic failed, left at once) is not kept: the step stays open
+...ps, scene_id: sc.id, situation: sc.situation, board: sc.board || "", run: k + 1, varied, budget, seconds: secs, reached, ended, turns, goals: gs.map(g => ({goal: g.goal, status: g.status})),
+      last: line && !line.error ? {ja: line.ja, kind: line.kind, goal_reached: !!line.goal_reached} : {}, dry: CHK_DRY}).catch(() => {});
+    if (quit || ended === "mic" || ended === "partner") break;  // no mic or no model: the next run would fail the same way
+    if (k + 1 < runs) {
+      gPanel(head + `<div class="doneBanner" style="background:${reached ? "" : "var(--bad)"}">${gs.length ? `${sum.goals_done} of ${sum.goals_n} goals` : reached ? "✓ Goal reached" : "Not reached this time"} · ${Math.round(secs)} s of ${budget} · ${sum.turns} turns</div>${goalsHtml()}
+        <div class="talkStats">${sum.onset != null ? `<div><b>${sum.onset.toFixed(1)} s</b><span>before you started, on average</span></div>` : ""}<div><b>${sum.askbacks}</b><span>${sum.askbacks === 1 ? "time" : "times"} they didn't follow</span></div><div><b>${sum.freezes}</b><span>freezes (3 s silent)</span></div></div>
+        <div class="center" style="margin-top:1rem"><button class="main" onclick="talkToggle()">Next run ›</button></div><div class="talkKeys"><kbd>Space</kbd></div>`);
+      await talkRecordGate(me); if (!live()) return;
+    }
+  }
+  window.sceneQuit = null;
+  return blockDone(title, `<div style="max-width:34rem;margin:.6rem auto">${results.map(x => `<div style="margin:.3rem 0">Run ${x.k + 1}${x.varied ? " (varied)" : ""}: <b style="color:var(${x.reached ? "--ok" : "--bad"})">${x.reached ? "✓" : "✗"}</b>${x.goals_n ? ` ${x.goals_done} of ${x.goals_n} goals ·` : ""} ${Math.round(x.secs)} s of ${x.budget} · ${x.turns} turns${x.onset != null ? ` · ${x.onset.toFixed(1)} s to start` : ""}</div>`).join("")}</div>`,
+    {...ps, runs: results.length});
+}
 async function dayNet(b) {
   // #135: each word is asked from DESCRIBED cues (its Japanese meaning told in English, never the dictionary gloss),
   // one angle at a time, the angles spread through the session; the first sound and the answer only at its last ask.
@@ -3121,7 +3749,7 @@ async function dayNet(b) {
     const last = k === it.cues.length - 1 || it.done, tries = []; let came = null, lever = null, note = "";
     const top = () => `<div class="small mute">${n} of ${queue.length}${k ? ` · a word from earlier, from another side (${k + 1} of ${it.cues.length})` : ""}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>`;
     const showCue = () => cueHtml(it, k);
-    for (let pass = 0; pass < (last ? 2 : 1) && live(); pass++) {
+    for (let pass = b.first_at_once ? 1 : 0; pass < (last || b.first_at_once ? 2 : 1) && live(); pass++) {  // #188: tired = the first sound shown from the start
       const tCue = Date.now();
       const view = (t, on) => gPanel(top() + showCue() + (pass ? hintHtml(it) : "") + (note ? `<div class="center small mute" style="margin-top:.4rem">${note}</div>` : "") +
         `<p class="center small mute" style="margin:.8rem 0 .2rem">Say whatever comes: a guess you'd bet against, a piece of the sound, the wrong word that keeps coming, or think out loud.</p>
@@ -3186,7 +3814,7 @@ async function dayNet(b) {
   // sense after each description; he says it whenever he likes (always offered once he knows it); a miss just goes on
   // to the next one; he gives up (G) whenever he chooses, and the answer comes then or when everything is used up.
   const askStack = async it => {
-    const tries = [], trail = []; let came = null, lever = null, note = "", shown = 0, hintNow = "", gaveUp = false, listHit = 0;
+    const tries = [], trail = []; let came = null, lever = null, note = "", shown = 0, hintNow = b.first_at_once ? "first" : "", gaveUp = false, listHit = 0;  // #188: tired = the first sound at once
     const top = () => `<div class="small mute">${n} of ${queue.length} · ${shown} of ${it.cues.length} descriptions${hintNow ? " · and a hint" : ""}${CHK_DRY ? " · dry run, nothing kept" : ""}</div>`;
     const noteHtml = () => note ? `<div class="center small mute" style="margin-top:.4rem">${note}</div>` : "";
     const hintBox = () => !hintNow ? "" : `<div class="center jp" style="font-size:1.6rem;margin-top:.6rem;letter-spacing:.1em">${hintNow === "count" ? esc(it.count) : esc(it.first) + "…"}</div>
@@ -3334,7 +3962,7 @@ async function dayNet(b) {
 // marks each word (said / said off / missing); 16 sentences; Esc pauses; the end splits a rough hearing count (words
 // missing entirely: not heard or not held) from a rough saying count (words there but with sounds off).
 async function dayWarm(b) {
-  stopAll(); talkCss(); const me = runId; running = true; const live = () => me === runId;
+  stopAll(); talkCss(); easeAudio = !!(today && today.eased); const me = runId; running = true; const live = () => me === runId;
   if (!revSaved) revSaved = {doc, part};
   part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
   ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav(b.pack ? "#/pack" : "#/warm");
@@ -3420,7 +4048,7 @@ function pkStrip(s, cls = () => "", click = false) {
     `<span class="dPlay" onclick="say(this.dataset.j, 0.85)" data-j="${esc(s.ja)}" title="Hear the line">🔊</span></div>`;
 }
 async function dayPack(b) {
-  stopAll(); talkCss(); let me = runId; running = true; const live = () => me === runId;
+  stopAll(); talkCss(); easeAudio = !!(today && today.eased); let me = runId; running = true; const live = () => me === runId;
   if (!revSaved) revSaved = {doc, part};
   part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
   ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/pack");
@@ -3433,7 +4061,7 @@ async function dayPack(b) {
   // #117: which steps run, in what order, and how each line is heard are the chat's call per session: from the plan
   // step's args, else the package's own, else all five in the usual order. Each save says which steps were chosen,
   // so the return can tell "not in this session" from "not reached".
-  const A = b.args || {}, ALL = ["listen", "circle", "spot", "core", "close"];
+  const A = today && today.eased ? {...(b.args || {}), listen: "hear", units: {}} : (b.args || {}), ALL = ["listen", "circle", "spot", "core", "close"];  // #188
   const want = [...new Set((A.steps || P.steps || ALL).filter(x => ALL.includes(x)))];
   const save = (step, data, extra = {}) => api("/api/pack/save", {id: P.id, step, data, dry: CHK_DRY, chosen: want, ...extra}).catch(() => null);
   const where = (name) => `<div class="small mute">${esc(P.title)} · step ${want.indexOf(name) + 1} of ${want.length} · ${esc({listen: "listen", circle: "circle what you can't read", spot: "quick checks", core: "the words you found", close: "close"}[name])}${CHK_DRY ? " · dry run, nothing saved to your record" : ""}</div>`;
@@ -3460,12 +4088,13 @@ async function dayPack(b) {
     const out = [];
     for (let n = 0; n < lines.length && live(); n++) {
       const s = S[lines[n]], unit = unitOf(s.i), head = `${where("listen")}<div class="small mute">line ${n + 1} of ${lines.length}</div>`;
+      const en = /^\(no English/.test(s.en || "") ? "" : (s.en || "");  // a text kept Japanese-only shows no filler line
       if (unit === "hear") {
         const row = {i: s.i, ja: s.ja, mode: "hear", got: "", replays: 0};
         gPanel(`${head}<p class="center" style="margin:1.6rem 0"><b>聞いて。</b></p><div class="center small mute">The line shows after it plays.</div>`);
         for (let h = 0; h < hearings; h++) { if (h) await new Promise(r => setTimeout(r, 600)); await say(s.ja, 0.9); if (!live()) return; }
         for (;;) {
-          gPanel(`${head}${pkStrip(s)}<div class="dEn">${esc(s.en)}</div>
+          gPanel(`${head}${pkStrip(s)}<div class="dEn">${esc(en)}</div>
             <div class="pkQ">How much did you catch by ear, before you saw it?</div>
             <div class="center"><button onclick="talkPress('1')"><b>1</b> all of it</button> <button onclick="talkPress('2')"><b>2</b> some</button> <button onclick="talkPress('3')"><b>3</b> little or none</button> <button onclick="talkPress('again')">🔊 Hear it</button></div>
             <div class="talkKeys"><kbd>1</kbd> · <kbd>2</kbd> · <kbd>3</kbd> · <kbd>H</kbd> hear it again</div>`);
@@ -3477,11 +4106,11 @@ async function dayPack(b) {
       }
       const parts = pkChunks(s, unit), row = {i: s.i, ja: s.ja, mode: unit, hearings, chunks: [], whole: null};
       const res = await dayWarm({pack: true, title: "Story", hearings, where: head + (parts.length > 1 ? `<div class="small mute">a piece at a time (${parts.length})</div>` : ""),
-        sentences: parts.map((ja, c) => ({ja, en: (parts.length > 1 ? `(${c + 1} of ${parts.length}) ` : "") + s.en}))});
+        sentences: parts.map((ja, c) => ({ja, en: (parts.length > 1 ? `(${c + 1} of ${parts.length}) ` : "") + en}))});
       if (!res) return;
       me = runId; running = true; row.chunks = res;
       if (parts.length > 1 && res.every(r => r.score >= 80)) {  // every piece landed: now the whole line
-        const w = await dayWarm({pack: true, title: "Story", hearings, where: head + `<div class="small mute">every piece landed: now the whole line</div>`, sentences: [{ja: s.ja, en: s.en}]});
+        const w = await dayWarm({pack: true, title: "Story", hearings, where: head + `<div class="small mute">every piece landed: now the whole line</div>`, sentences: [{ja: s.ja, en}]});
         if (!w) return;
         me = runId; running = true; row.whole = w[0];
       }
@@ -3714,7 +4343,7 @@ async function dayEar(b) {
   part = null; panelId = "chkBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
   ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/ask");
   $("chkTitle").textContent = "Quick questions";
-  const n = Math.max(8, Math.round((b.minutes || 3) * 6));
+  const n = Math.max(1, Math.min(30, +((b.args || {}).n) || 0)) || Math.max(8, Math.round((b.minutes || 3) * 6));  // #183: the plan's n wins
   // #138: the default kind is syntax (known words, the grammar is what's tested, easy on purpose); "words" is the old bank
   const kind = (b.args && b.args.kind) === "words" ? "words" : "syntax", SYN = kind === "syntax";
   let plan; try { plan = await api(SYN ? "/api/quick/plan" : "/api/ear/plan", {n: SYN ? Math.min(n, 15) : n}); } catch { gPanel("Could not make the questions."); return; }
@@ -3797,6 +4426,22 @@ async function dayTalk() {
   talkPlan.prompts.push(p);
   return talkPass(p.id, p.aim);
 }
+// #187 (to_build 23.4, JOURNEY P19): one optional line on the day's report. Japanese outside the tutor counts too, and
+// it's where his listening strength lives (anime, YouTube, music). Kept as he writes it; the last entry is the day's.
+function outsideHtml(o) {
+  const has = o.minutes != null || o.what;
+  return `<div id="outRow" class="small" style="margin:.2rem 0 .9rem;padding:.45rem .6rem;border:1px dashed var(--line);border-radius:8px">
+    <span class="mute">Japanese outside the tutor today?</span>
+    <input id="outMin" type="number" min="0" max="1440" inputmode="numeric" placeholder="min" style="width:4.2rem;margin-left:.35rem" value="${o.minutes != null ? o.minutes : ""}" onkeydown="if (event.key === 'Enter') outsideKeep()">
+    <input id="outWhat" placeholder="what: an anime, a video, music, a chat…" style="width:min(22rem,55%)" value="${esc(o.what || "")}" onkeydown="if (event.key === 'Enter') outsideKeep()">
+    <button class="small" onclick="outsideKeep()">${has ? "Change" : "Keep"}</button> <span id="outMsg" class="mute">${has ? "✓ kept" : "optional"}</span></div>`;
+}
+async function outsideKeep() {
+  const m = ($("outMin") || {}).value || "", w = (($("outWhat") || {}).value || "").trim(), msg = $("outMsg");
+  if (!m && !w) { if (msg) msg.textContent = "minutes or what, either is fine"; return; }
+  let r; try { r = await api("/api/day/outside", {minutes: m, what: w, dry: CHK_DRY}); } catch (e) { r = {error: String(e)}; }
+  if (msg) msg.textContent = r.error ? r.error : `✓ kept${r.dry ? " (dry: not really)" : ""}`;
+}
 async function dayClose() {
   if (dayBlock()) await dayEnd();
   stopAll(); talkCss(); if (!revSaved) revSaved = {doc, part};
@@ -3804,13 +4449,18 @@ async function dayClose() {
   ["home", "lesson", "review"].forEach(id => $(id).classList.add("hidden")); $("checkup").classList.remove("hidden"); nav("#/today");
   $("chkTitle").textContent = "Today";
   let t; try { t = await api("/api/day/close", {}); } catch { return goHome(); }
+  // #178: with a plan step still waiting, the report is "today so far": it never says done and never closes the day
+  // (12-16: "…")
+  let waiting = null; try { const tv = await api("/api/today", {budget: dayBudget(), dry: CHK_DRY}); waiting = !tv.closed && tv.next && tv.next.plan ? tv.next : null; } catch {}
   // #100: closing marks the day done; the nuts and bolts follow
-  if (!t.closed) api("/api/day/mark", {block: "close", phase: "end", minutes: 0, dry: CHK_DRY}).catch(() => {});
-  $("chkTitle").innerHTML = `<span style="color:var(--ok)">✓ Done for today</span>`;
+  if (!t.closed && !waiting) api("/api/day/mark", {block: "close", phase: "end", minutes: 0, dry: CHK_DRY}).catch(() => {});
+  $("chkTitle").innerHTML = waiting ? "Today so far" : `<span style="color:var(--ok)">✓ Done for today</span>`;
   wbHide();
   const g = t.gains;
   const dots = v => `<span class="sureDots" title="how sure: ${Math.round(v * 100)}%">${[0.2, 0.4, 0.6, 0.8, 1].map(x => `<i class="${v >= x - 0.1 ? "on" : ""}"></i>`).join("")}</span>`;
-  gPanel(`<div class="doneBanner">✓ That's it for today. ${Math.round(t.minutes)} minutes. Nothing else is waiting.</div>
+  gPanel(`${waiting ? `<div class="row" style="gap:.6rem;align-items:center;margin-bottom:.6rem"><span>Today so far · ${Math.round(t.minutes)} minutes. Still waiting: <b>${esc(waiting.title)}</b></span>
+      <button class="main" onclick="dayGo(0)">Start it ›</button></div>` : `<div class="doneBanner">✓ That's it for today. ${Math.round(t.minutes)} minutes. Nothing else is waiting.</div>`}
+    ${outsideHtml(t.outside || {})}
     <h3 class="nbH">What you did</h3>
     <div class="talkStats" style="margin:.4rem 0 1rem">
       <div><b style="font-size:2rem;color:var(--acc)">${g.said_first_time.length}</b><span>words said for the first time</span></div>
@@ -4032,7 +4682,7 @@ function renderLibrary() {
     return `<div class="ver"><button class="${now ? "now" : ""}" onclick="openText('${t.id}')" title="${esc(t.title)}"><span class="jp">${esc(t.version || "Open")}</span>${now ? " · open" : ""} ›</button>` +
       `<span class="prog" title="${t.done} of ${t.n} sentences taught"><span style="width:${pct}%"></span></span>` +
       `<span class="mute small">${t.done >= t.n && t.n ? "done" : t.done ? `${t.done} of ${t.n}` : `${t.n} sentences`}` +
-      `${t.sessions ? ` · ${t.sessions} session${t.sessions > 1 ? "s" : ""}` : ""} · ${esc((t.last || "").slice(0, 10))}${t.audio ? " · 🔊 book recording" : ""}</span></div>` +
+      `${t.sessions ? ` · ${t.sessions} session${t.sessions > 1 ? "s" : ""}` : ""} · ${esc((t.last || "").slice(0, 10))}${t.audio ? " · 🔊 book recording" : ""}</span>${t.book ? ` <button class="small" onclick="openBook('${t.id}')" title="The book's own pages: tap a line to hear it, tap a word to look it up">🖼 Pages</button>` : ""}</div>` +
       `<div class="tnote small" id="tn_${t.id}">${t.note ? "📝 " + esc(t.note) + " " : ""}<a href="#" onclick="noteEdit('${t.id}'); return false" title="Your history with this text. The tutor reads it.">✎ ${t.note ? "edit note" : "add a note"}</a></div>`;
   };
   const row = w => `<div class="work"><div class="wt jp">${esc(w)}</div>` +
@@ -4176,7 +4826,10 @@ addEventListener("popstate", async () => {
   try {
     const m = location.hash.match(/^#\/text\/([\w-]+)/);
     if (m) { if (!st) await goHome(); await openText(m[1]); }
+    else if (/^#\/book\/[\w-]+/.test(location.hash)) { if (!st) await goHome(); await openBook(location.hash.split("/")[2]); }
     else if (location.hash === "#/review") await navReview();
+    else if (location.hash === "#/field") { if (!st) await goHome(); await freeField(); }
+    else if (location.hash === "#/board") { if (!st) await goHome(); await freeBoard(); }
     else if (location.hash === "#/pack") { if (!st) await goHome(); await dayPack({}); }
     else await goHome();
   } catch {} finally { routing = false; }
@@ -4402,6 +5055,8 @@ function primary() {
   tutorNext(false) ? runPart(-1) : partMove(1);
 }
 function stopAll() {
+  easeAudio = false;
+  try { if (bv && bv.stop) bv.stop(); bvEl.pause(); } catch {}
   if (earFlush) { earFlush(); earFlush = null; }
   kjLine = null; kjWhere = "";
   runId++; running = false; stopAudio();
@@ -4440,6 +5095,7 @@ const handsFree = () => $("handsFree").checked;
 function voiceCmd(t) {
   const s = (t || "").toLowerCase().replace(/[.,!?。、！？「」]/g, " ").replace(/\s+/g, " ").trim();
   if (!s) return null;
+  if (s.split(" ").length <= 6 && /\b(i'?m |i am |so |really |getting )*tired\b|疲れた|つかれた|疲れて|つかれて/.test(s)) { setTimeout(() => tiredPress("voice"), 0); return "think"; }  // #188
   // dig deeper / save for later; before "tell me", which "tell me more" would match
   if (s.split(" ").length <= 9 && /\btell me more\b|\bmore about (that|this|it)\b|\bwhat'?s old about\b/.test(s)) return "more";
   if (s.split(" ").length <= 8 && /\b(bookmark|book mark|earmark|ear mark|save (that|this|it)( for later)?|remind me later|(look into|come back to) (that|this|it) later)\b/.test(s)) return "mark";
@@ -4894,6 +5550,7 @@ async function circle(me, spec) {
   const built = {covered: [], shown: 0, total: 0, open: null, meaning_ok: false, asking: []};  // a sentence: the pieces of how it's built he has shown
   let prev = {move: "open", say_en: "", say_ja: "", word_ja: "", sentence: -1};
   let lang = spec.lang || "en", first = null, outcome = null, note = "", last = null, misses = 0, usedLadder = false, ladder = "", shownNote = "", silentOnce = false, softDone = false;
+  let rungAt = 0, rungNote = "";  // #171: spec.rungs, a fixed ladder (the review): the model only judges, it never words a clue
   const rng = spec.range || {start: part.start, end: part.end};
   const ctx = {text_id: spec.text_id || doc.id, part: spec.part !== undefined ? spec.part : part.key_id, start: rng.start, end: rng.end};
   const head = () => typeof spec.head === "function" ? spec.head() : spec.head;
@@ -4987,6 +5644,12 @@ async function circle(me, spec) {
     if (first === null) first = o.assess;
     note = o.note || note;
     if (o.pieces) { Object.assign(built, o.pieces, {covered: o.covered || built.covered, meaning_ok: !!o.meaning_ok, asking: o.asking || []}); }
+    if (o.assess === "got_it" && spec.rungs) {  // #171: no model line on his screen or in the voice
+      histAdd("event", "✓ got it", {v: "ok"});
+      lines.push({html: `<span style="color:var(--ok)"><b>✓</b></span>`}); draw();
+      tell({type: "grade", verdict: "right", text: ""});
+      ladder = rungNote; outcome = "got"; break;
+    }
     if (o.assess === "got_it") {
       histAdd("event", "✓ got it", {v: "ok"});
       lines.push({html: `<span style="color:var(--ok)"><b>✓</b> ${esc(o.react_en)} ${esc(o.say_en)}</span>`}); draw();
@@ -4998,6 +5661,17 @@ async function circle(me, spec) {
     }
     if (spec.once) { outcome = "recall_miss"; await tutorSays("Okay."); break; }  // the recall round: one answer, no circling here
     misses++; shownNote = "";
+    if (spec.rungs) {  // #171: the next rung that has something to show; none left = told
+      let rg = null;
+      while (!rg && rungAt < spec.rungs.length && me === runId) rg = await spec.rungs[rungAt++](spec);
+      if (me !== runId) { outcome = "stopped"; break; }
+      if (!rg) { toldAlready = true; outcome = "told"; if (spec.tell) await spec.tell(); break; }
+      lines.push({html: rg.html}); draw(); histAdd("event", "rung: " + rg.note);
+      if (rg.speak) { await rg.speak(); if (me !== runId) { outcome = "stopped"; break; } }
+      rungNote = rg.note; last = null;
+      prev = {move: "clue", say_en: `(The learner was shown ${rg.note}.)`, say_ja: "", word_ja: "", sentence: -1};
+      continue;
+    }
     // #102: a step that tells after this many misses (the gist, from the English: one try, then the part is told)
     if (spec.maxMiss && misses >= spec.maxMiss) {
       if (o.react_en && o.react_en !== "Okay.") { lines.push({html: `<span class="mute">${esc(o.react_en)}</span>`}); draw(); await tutorSays(o.react_en); }
@@ -5534,19 +6208,25 @@ async function startReview(fits) {
   // #155: a review fitted to a shorter day (the dial, "Wrap it up") asks the first words that fit; the rest stay due.
   const allDue = st.due.length;
   rev = st.due.slice(0, fits && fits < allDue ? fits : allDue); ri = 0; revDug = [];
+  if (today && today.eased) rev = rev.filter(it => it.lane !== "slow").map(it => ({...it, sight_first: true}));  // #188: tired = no slow-lane words; every word shown written, in its sentence
   if (!revSaved) revSaved = {doc, part};
   part = null; panelId = "revBox"; $("gPanel").innerHTML = ""; tell({type: "state", doc: null});
   ["home","lesson","checkup"].forEach(id => $(id).classList.add("hidden")); $("review").classList.remove("hidden"); nav("#/review");
   const me = runId;
   // #100: say what a review is before the first word (he met words from a story read days ago, unannounced)
   const froms = [...new Set(rev.map(it => ((st.texts || []).find(t => t.id === (it.texts || [])[0]) || {}).title).filter(Boolean))];
-  gPanel(`<p><b>${rev.length < allDue ? `${rev.length} of the ${allDue} due words fit the time left.` : `${rev.length} words are due.`}</b> Each one you missed before${froms.length ? `, from ${froms.map(esc).join(", ")}` : ""}. Bringing them back just before they fade is what makes them stay.</p>
-    <p class="small mute">Each: hear it, say what it means (English is fine). Then say it back. The whiteboard on the left shows where each one is from.</p>`);
-  await tutorSays(`${rev.length < allDue ? `${rev.length} of the ${allDue} due words` : `${rev.length} words are due`}${froms.length === 1 ? ", from " + froms[0] : ""}. Hear each one and say what it means.`);
+  // #171 (Tutor chat, to_build 18): one count everywhere, all due words; a run fitted to the step's minutes says so, and a
+  // second run the same day says how many are left
+  const again = revRuns > 0, says = rev.filter(it => it.mode === "say").length;
+  const line1 = rev.length < allDue ? `${rev.length} of the ${allDue} due words fit now; the rest stay due.` : again ? `${allDue} left.` : `${allDue} due.`;
+  gPanel(`<p><b>${line1}</b> Each one you missed before${froms.length ? `, from ${froms.map(esc).join(", ")}` : ""}.</p>
+    <p class="small mute">Say what each one means (English is fine).${says ? ` ${says} ${says === 1 ? "is" : "are"} only to say back: you had the meaning.` : ""}</p>`);
+  await tutorSays(rev.length < allDue ? `${rev.length} of ${allDue}.` : again ? `${allDue} left.` : `${allDue} words.`);
   if (me !== runId) return;
   const t0 = new Date().toISOString().slice(0, 19), out = [];
   for (; ri < rev.length && me === runId; ri++) { await reviewItem(me, rev[ri]); out.push(rev[ri]); }
   if (me !== runId) return;
+  revRuns++;
   $("revCount").textContent = "";
   let ok = 0; try { const ev = (await api("/api/state")).due || []; ok = out.filter(it => !ev.some(e => e.key === it.key)).length; } catch {}
   const digAll = revDug.length ? `<div class="digH" style="margin-top:.6rem">Dig in later: every sentence from this review</div>` +
@@ -5777,73 +6457,94 @@ async function digLoad(el) {
     (r.grammar.length ? `<div class="digH">Grammar</div>` + r.grammar.map(g => `<div class="digRow c-e"><span class="jp digW">${esc(g.piece)}</span><span class="small mute">in <span class="jp">${esc(g.phrase)}</span></span><span class="small">${esc(g.what)}</span></div>`).join("") : "") +
     `<div class="small mute" style="margin-top:.5rem">Grammar names are the word splitter's (UniDic); hover one for its reading and what it means. School grammar sometimes names a word differently (形状詞 is its 形容動詞). Words the dictionary lists whole (急に, 怪しからん) stay one word. Machine-made: a word can still be split wrong (お見舞もうしたら is 申したら, "if we offered", not もう "already").</div>`;
 }
-let digOpened = false, revDug = [];
+let digOpened = false, revDug = [], revRuns = 0;
 async function reviewItem(me, it) {
+  // #171 (Tutor chat, to_build 18; the clues "way too blunt and grating"): the meaning is asked once; a miss
+  // climbs a fixed ladder, each rung Japanese first: the word written in its sentence, one easy Japanese word next to it,
+  // then the sentence's English, then it is told. The model only judges the answer. Scheduling is on the meaning: a
+  // failed say-back comes back as a say-back only (it.mode "say"). A short or shared reading starts by sight.
   $("revCount").textContent = `${ri + 1} of ${rev.length}`;
   const tid = (it.texts || [])[0] || "";
   let d = null; try { d = tid ? await api("/api/text/" + tid) : null; } catch {}
   if (me !== runId) return;
   doc = d || {id: "", sentences: []};
   const bare = it.ja.replace(/[〜~～]/g, ""), spoken = it.reading || bare, isWord = it.kind !== "grammar";
-  const home = doc.sentences.findIndex(s => s.ja.includes(bare));
-  // #100: the whiteboard says which story and when; the sentence itself only after, the word is by ear
+  const stem = bare.length > 1 && /[ぁ-ゖ]$/.test(bare) ? bare.slice(0, -1) : bare;  // 吹く is 吹き in its sentence
+  let home = doc.sentences.findIndex(s => s.ja.includes(bare));
+  if (home < 0 && stem !== bare) home = doc.sentences.findIndex(s => s.ja.includes(stem));
+  const sj = home >= 0 ? doc.sentences[home].ja : "", sen = home >= 0 ? (doc.sentences[home].en || "") : "";
+  const senOk = sen && !/^\(no English/.test(sen);
   const from = doc.title || (st.texts.find(t => t.id === tid) || {}).title || "";
   const lastMet = (it.last || "").slice(0, 10);
-  wbShow(`Review ${ri + 1} of ${rev.length}`, `<div class="wbnote">A ${isWord ? "word" : "piece of grammar"} you missed before${from ? `, from <b>${esc(from)}</b>` : ""}${lastMet ? ` (last met ${esc(lastMet)})` : ""}.</div><div class="small mute" style="margin-top:.3rem">By ear first: what does it mean?</div>`);
-  const range = home >= 0 ? {start: Math.max(0, home - 1), end: Math.min(doc.sentences.length, home + 2)} : {start: 0, end: 0};
-  let shown = false;
+  const mark = j => { const w = sj.includes(bare) ? bare : stem; const k = j.indexOf(w); return k < 0 ? esc(j) : esc(j.slice(0, k)) + `<b class="kj">${esc(w)}</b>` + esc(j.slice(k + w.length)); };
+  const cardHtml = async () => `<div class="review-word jp">${esc(it.ja)}</div><div class="center"><span class="jp" style="font-size:1.3rem">${esc(it.reading || "")}</span> — <b>${esc(it.en || "")}</b>` +
+    (isWord ? await accentLine(bare) : "") +
+    await api("/api/dict", {ja: it.ja, context: sj}).then(r => r.line ? `<div class="small mute jp">Dictionary: ${esc(r.line)}</div>` : "").catch(() => "") + `</div>` +
+    (home >= 0 ? digBlock(sj, senOk ? sen : "") : "");
+  const board = () => wbShow(`Review ${ri + 1} of ${rev.length}`, `<div class="jp wbja">${esc(it.ja)}</div>${it.reading && it.reading !== it.ja ? `<div class="jp wbrd">${esc(it.reading)}</div>` : ""}<div class="wben">${esc(it.en || "")}</div>` +
+    (home >= 0 ? `<div class="wbsent"><div class="small mute">in ${esc(from || "its text")}:</div><div class="jp">${esc(sj)}</div>${senOk ? `<div class="wbnote">${esc(sen)}</div>` : ""}</div>` : ""));
+  const next = async () => {  // one move per word: Next (the sentence can still be dug into by clicking it)
+    $(panelId).insertAdjacentHTML("beforeend", `<div class="center" style="margin-top:.6rem"><button class="main" onclick="talkPress('next')">Next ›</button></div><div class="talkKeys"><kbd>Enter</kbd> next</div>`);
+    await talkWait({Enter: "next"}); talkKey = null;
+  };
+  if (it.mode === "say") {  // the meaning was his last time; only the saying is asked
+    const c = await cardHtml(); if (me !== runId) return;
+    gPanel(`<div class="center mute small">say it back</div>` + c); board();
+    const r = isWord && it.reading ? await sayIt(me, spoken, it.reading, c) : null;
+    if (me !== runId) return;
+    if (r !== null) api("/api/log", {text_id: tid, events: [{kind: "say_back", key: it.key, ja: it.ja, ok: sayRes(r).say}]});
+    clog("item_say_back", {ja: it.ja, ok: r});
+    if (home >= 0) revDug.push({ja: it.ja, sj, en: senOk ? sen : "", ok: !!r});
+    await next(); return;
+  }
+  const sight = !!it.sight_first;
+  wbShow(`Review ${ri + 1} of ${rev.length}`, `<div class="wbnote">A ${isWord ? "word" : "piece of grammar"} you missed before${from ? `, from <b>${esc(from)}</b>` : ""}${lastMet ? ` (last met ${esc(lastMet)})` : ""}.</div>`);
+  let shown = sight, inSent = sight && !!sj;
   const head = () => `<div class="center mute small">${isWord ? "word" : "grammar"}</div>` + (shown
-    ? `<div class="review-word jp">${esc(it.ja)}</div>`
-    : `<div class="review-word">🔊</div><div class="center mute small">By ear first: no writing yet. Say "again" to hear it again.</div>`);
-  const spec = {kind: "item", item: {ja: it.ja, reading: it.reading || "", en: it.en || ""}, by_ear: true, ear_first: true, text_id: doc.id, part: "", range,
-    head, about: "review " + it.ja, lang: "en", ladder: it.ladder && it.ladder.up ? it.ladder.text : "", ladderAt: 2,
-    openHtml: "<b>What does it mean?</b>",
-    open: async slow => { await say(spoken, slow ? 0.7 : 0.85); if (me !== runId) return; await say(spoken, 0.8); if (me !== runId) return; await tutorSays("What does it mean?"); },
-    onMiss: async (n, sp) => {
-      if (n !== 1 || shown) return "";
-      shown = true; sp.by_ear = false; gPanel(head());
-      await tutorSays("Here it is written."); return `(Now shown written: ${it.ja}.)`;
+    ? `<div class="review-word jp">${esc(it.ja)}</div>` + (inSent ? `<div class="jp center" style="font-size:1.2rem;margin:.3rem 0">${mark(sj)}</div>` : "")
+    : `<div class="review-word">🔊</div><div class="center mute small">By ear. Say "again" to hear it again.</div>`);
+  const KIND = {near: "≈", opposite: "↔", "part of": "·"}, KIND_EN = {near: "near", opposite: "opposite", "part of": "goes with"};
+  const rungs = [
+    async sp => {  // 1: the word written, in its sentence (heard too)
+      if (shown && (inSent || !sj)) return null;
+      shown = true; inSent = !!sj; sp.by_ear = false; gPanel(head());
+      return {html: "", note: sj ? `the word written, in its sentence 「${sj}」` : "the word written",
+              speak: sj ? () => say(sj, 0.9) : null};
     },
-    tell: async () => { await tutorSays(it.en || "")}};
+    async () => {  // 2: one easy Japanese word next to it
+      const n = await api("/api/review/neighbour", {ja: bare, reading: it.reading || "", en: it.en || "", sentence: sj}).catch(() => null);
+      if (!n || !n.ja) return null;
+      return {html: `<div class="ladder jp" style="font-size:1.4rem">${KIND[n.kind] || "≈"} ${esc(n.ja)} <span class="small mute">${KIND_EN[n.kind] || "near"}</span></div>`,
+              note: `a Japanese word ${n.kind || "near"} it: ${n.ja}`, speak: () => say(n.ja, 0.85)};
+    },
+    async () => senOk ? {html: `<div class="wben">${esc(sen)}</div>`, note: `the sentence's English: "${sen}"`, speak: () => tutorSays(sen)} : null,
+  ];
+  const spec = {kind: "item", item: {ja: it.ja, reading: it.reading || "", en: it.en || ""}, by_ear: !sight, ear_first: !sight, text_id: doc.id, part: "",
+    range: home >= 0 ? {start: Math.max(0, home - 1), end: Math.min(doc.sentences.length, home + 2)} : {start: 0, end: 0},
+    head, about: "review " + it.ja, lang: "en", rungs, openHtml: "<b>What does it mean?</b>",
+    open: async slow => { if (!sight) { await say(spoken, slow ? 0.7 : 0.85); if (me !== runId) return; await say(spoken, 0.8); if (me !== runId) return; } await tutorSays("What does it mean?"); },
+    tell: async () => { await tutorSays(it.en || ""); }};
   const r = await circle(me, spec);
   if (me !== runId || r.outcome === "stopped") return;
   shown = true;
-  const card = `<div class="review-word jp">${esc(it.ja)}</div><div class="center"><span class="jp" style="font-size:1.3rem">${esc(it.reading || "")}</span> — <b>${esc(it.en || "")}</b>` +
-    (isWord ? await accentLine(bare) : "") + (it.notes || []).map(n => `<div class="small mute">${esc(n)}</div>`).join("") +
-    await api("/api/dict", {ja: it.ja, context: home >= 0 ? doc.sentences[home].ja : ""}).then(r => r.line ? `<div class="small mute jp">Dictionary: ${esc(r.line)}</div>` : "").catch(() => "") + `</div>` +
-    (home >= 0 ? digBlock(doc.sentences[home].ja, doc.sentences[home].en) : "");
+  const card = await cardHtml(); if (me !== runId) return;
+  board();
   let readOk = null;
-  wbShow(`Review ${ri + 1} of ${rev.length}`, `<div class="jp wbja">${esc(it.ja)}</div>${it.reading && it.reading !== it.ja ? `<div class="jp wbrd">${esc(it.reading)}</div>` : ""}<div class="wben">${esc(it.en || "")}</div>` +
-    (home >= 0 ? `<div class="wbsent"><div class="small mute">in ${esc(from || "its text")}:</div><div class="jp">${esc(doc.sentences[home].ja)}</div><div class="wbnote">${esc(doc.sentences[home].en || "")}</div></div>` : ""));
   if (r.outcome === "got" || r.outcome === "told") {
     gPanel(card);
     if (isWord && it.reading) { readOk = await sayIt(me, spoken, it.reading, card); if (me !== runId) return; }
   }
-  if (r.outcome === "silent" || r.outcome === "error" || (!r.first && r.outcome !== "told")) return;
+  if (r.outcome === "silent" || r.outcome === "error" || (!r.first && r.outcome !== "told")) { if (me === runId) await next(); return; }
   const given = r.gave.some(w => bare.includes(w.ja) || w.ja.includes(bare));
-  const ok = r.outcome === "got" && !given && readOk !== false;
-  const sides = {ear: r.first === "got_it",
-                 sight: r.first === "got_it" ? null : r.misses >= 2 ? false : r.outcome === "got" && !given ? true : null, ...sayRes(readOk)};
+  const ok = r.outcome === "got" && !given;  // #171: the meaning decides; the say-back is kept in sides.say
+  const sides = {ear: sight ? null : r.first === "got_it",
+                 sight: sight ? r.first === "got_it" : r.first === "got_it" ? null : r.misses >= 2 ? false : ok ? true : null, ...sayRes(readOk)};
   api("/api/log", {text_id: tid, events: [{kind: isWord ? "word" : "grammar", ja: it.ja, reading: it.reading, en: it.en, ok,
-    unaided: r.first === "got_it", used_ladder: !!r.usedLadder, ladder: r.outcome === "got" && r.misses ? r.ladder : "", sides,
+    unaided: r.first === "got_it", used_ladder: false, ladder: r.outcome === "got" && r.misses ? r.ladder : "", sides,
     via: "review", turns: r.turns || 0, misses: r.misses || 0}]});
-  clog("item_review", {ja: it.ja, ok, sides, used_ladder: r.usedLadder, misses: r.misses});
-  if (me === runId && home >= 0) {  // #105: a moment to dig in; opening it holds the review until Next
-    revDug.push({ja: it.ja, sj: doc.sentences[home].ja, en: doc.sentences[home].en || "", ok});
-    if (!$(panelId).querySelector(".dig")) $(panelId).insertAdjacentHTML("beforeend", digBlock(doc.sentences[home].ja, doc.sentences[home].en));
-    $(panelId).insertAdjacentHTML("beforeend", `<div class="center" style="margin-top:.6rem"><button class="main" onclick="talkPress('next')">Next ›</button></div>
-      <div class="talkKeys"><kbd>Enter</kbd> next · <kbd>D</kbd> dig in · goes on by itself unless you dig in</div>`);
-    digOpened = false;
-    const tick = new Promise(res => { const t0 = Date.now(), iv = setInterval(() => { if (me !== runId) { clearInterval(iv); res("stop"); } else if (!digOpened && !paused && Date.now() - t0 > 7000) { clearInterval(iv); res("auto"); } }, 300); });
-    for (;;) {
-      const k = await Promise.race([talkWait({Enter: "next", KeyD: "dig"}), tick]);
-      if (k === "dig") { const d = $(panelId).querySelector(".dig"); if (d) { d.open = true; digLoad(d); } continue; }
-      break;
-    }
-    talkKey = null;
-    if (me !== runId) return;
-  }
-  if (me === runId) { await tutorSays(ok ? "Next." : "It comes back next time. Next."); }
+  clog("item_review", {ja: it.ja, ok, sides, misses: r.misses, sight});
+  if (home >= 0) revDug.push({ja: it.ja, sj, en: senOk ? sen : "", ok});
+  if (me === runId) await next();
 }
 
 // ------------------------------------------------------------ keys: space = repeat sentence, M = mic
@@ -5867,6 +6568,101 @@ document.addEventListener("keydown", e => {
 });
 
 health(); setInterval(health, 30000);
+// #164 Picture books on their pages (notes/visual_reading_module.md, step 2). The page as printed, each sentence of
+// the library text placed on it (tools/build_book.py). Tap a line: it plays (the book's own recording where it has
+// one) and opens word by word below; tap a word: its reading and meaning, said aloud, and the lookup kept with the
+// word's bank item (/api/book/look). The English stays hidden until asked for (E). Marks and picture checks: step 3.
+let bv = null;
+const bvEl = new Audio();
+const bvOn = () => !!bv && !$("checkup").classList.contains("hidden") && $("chkTitle").textContent.startsWith("🖼");
+async function openBook(id) {
+  stopAll();
+  let b = null; try { const r = await fetch("/api/book/" + encodeURIComponent(id)); if (r.ok) b = await r.json(); } catch {}
+  if (!b || !b.pages) return goHome();
+  ["home", "lesson", "review"].forEach(x => $(x).classList.add("hidden")); $("checkup").classList.remove("hidden");
+  $("chkTitle").textContent = "🖼 " + b.title; $("chkWhere").innerHTML = "";
+  bv = {b, p: 0, sel: -1, words: {}, blob: null, looked: new Set(), stop: null};
+  nav("#/book/" + b.text); bvPaint();
+}
+function bvGo(d) {
+  if (!bv) return; const n = bv.p + d; if (n < 0 || n >= bv.b.pages.length) return;
+  bvHush(); bv.p = n; bv.sel = -1; bvPaint();
+}
+function bvPaint() {
+  const b = bv.b, pg = b.pages[bv.p];
+  const regs = pg.regions.map(r => r.boxes.map(([x, y, w, h]) =>
+    `<div class="bvR${r.sent === bv.sel ? " on" : ""}" style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%" onclick="bvTap(${r.sent})" title="Hear this line, word by word below"></div>`).join("")).join("");
+  $("chkBox").innerHTML = `<div class="bvGrid"><div class="bvPage"><img src="/book/${esc(b.text)}/${String(pg.n).padStart(3, "0")}.png" alt="page ${pg.n}">${regs}</div>
+    <div class="bvSide"><div style="margin-bottom:.6rem"><button onclick="bvGo(-1)"${bv.p ? "" : " disabled"}>‹ Page</button>
+      <span class="small mute" style="margin:0 .5rem">page ${pg.n} of ${b.pages.length}</span>
+      <button class="main" onclick="bvGo(1)"${bv.p < b.pages.length - 1 ? "" : " disabled"}>Page ›</button></div>
+    <div id="bvLine"></div>
+    <div class="talkKeys"><kbd>←</kbd> <kbd>→</kbd> page · <kbd>H</kbd> hear the line again · <kbd>E</kbd> English</div></div></div>`;
+  bvLine();
+}
+function bvLine() {
+  const el = $("bvLine"); if (!el || !bv) return;
+  const b = bv.b, pg = b.pages[bv.p];
+  if (bv.sel < 0) { el.innerHTML = pg.regions.length ? `<div class="small mute">Tap a line on the page to hear it${b.audio ? " in the book's own voice" : ""} and take it word by word.</div>`
+    : `<div class="small mute">No words on this page: the picture tells it.</div>`; return; }
+  const s = b.sentences[bv.sel], ws = bv.words[bv.sel], hid = store.get("bookHideEn", true), kj = x => /[\u4e00-\u9fff々〆]/.test(x);
+  el.innerHTML = (ws ? `<div class="dStrip">` + ws.map((w, i) => `<span class="dB c-${digCat(w)}" onclick="bvWord(${i})" title="Look it up">` +
+      `<span class="dR jp">${kj(w.s) ? esc(w.r || "") : ""}</span><span class="dS jp">${esc(w.s)}</span></span>`).join("") +
+      `<span class="dPlay" onclick="bvPlay(bv.sel)" title="Hear the line">🔊</span></div>` : `<div class="jp" style="font-size:1.3rem">${esc(s.ja)} <span class="mute small">taking it apart…</span></div>`) +
+    `<div class="dEn" id="bvEn"></div><div id="bvWord"></div>`;
+  bvEnPaint();
+}
+function bvEnPaint() {
+  const e = $("bvEn"); if (!e || !bv || bv.sel < 0) return;
+  const en = bv.b.sentences[bv.sel].en || "", hid = store.get("bookHideEn", true);
+  e.innerHTML = !en ? `<span class="small mute">No English for this line yet.</span>`
+    : hid ? `<span class="small" style="cursor:pointer" onclick="bvEn()">English hidden · <u>show</u> (E)</span>`
+    : `${esc(en)} <span class="small" style="cursor:pointer;margin-left:.4rem" onclick="bvEn()"><u>hide</u> (E)</span>`;
+}
+function bvEn() { store.set("bookHideEn", !store.get("bookHideEn", true)); bvEnPaint(); }
+async function bvTap(si) {
+  if (!bv) return;
+  bv.sel = si; bvPaint(); bvPlay(si);
+  if (!bv.words[si]) {
+    let r = null; try { r = await api("/api/breakdown", {ja: bv.b.sentences[si].ja}); } catch {}
+    if (!bv || bv.sel !== si) return;
+    bv.words[si] = r && r.words ? r.words : [{s: bv.b.sentences[si].ja, r: "", en: "", pos: ""}];
+    bvLine();
+  }
+}
+function bvWord(i) {
+  const w = (bv && bv.words[bv.sel] || [])[i]; if (!w) return;
+  document.querySelectorAll("#bvLine .dB").forEach((x, k) => x.classList.toggle("dSel", k === i));
+  $("bvWord").innerHTML = `<div class="bvWord"><span class="jp" style="font-size:1.4rem">${esc(w.s)}</span> <span class="jp mute">${esc(w.r || "")}</span>` +
+    ` — ${esc(digMeaning(w.en) || "(no dictionary entry)")}${w.lemma && w.lemma !== w.s ? ` <span class="small mute">· from <span class="jp">${esc(w.lemma)}</span></span>` : ""}</div>`;
+  bvHush(); say(w.r || w.s, 0.85);
+  const key = bv.sel + ":" + i;
+  if (!bv.looked.has(key) && !["助詞", "助動詞", "補助記号"].includes(w.pos)) {
+    bv.looked.add(key);
+    api("/api/book/look", {text_id: bv.b.text, page: bv.b.pages[bv.p].n, sentence: bv.sel, ja: w.s, lemma: w.lemma || "", reading: w.r || "", pos: w.pos || "", dry: CHK_DRY}).catch(() => {});
+  }
+}
+function bvHush() { if (bv && bv.stop) bv.stop(); try { bvEl.pause(); } catch {} stopAudio(); }
+async function bvPlay(si) {
+  if (!bv) return; bvHush();
+  const b = bv.b, t = b.audio && b.audio.times && b.audio.times[si];
+  if (!CHK_DRY) api("/api/log", {text_id: b.text, events: [{kind: "heard", sentence: si}]}).catch(() => {});
+  if (!t || !(t[1] > t[0])) return say(b.sentences[si].ja, 0.85);
+  try {
+    if (!bv.blob) { bv.blob = await (await fetch("/audio/" + b.audio.file)).blob(); bvEl.src = URL.createObjectURL(bv.blob);
+      await new Promise(r => { bvEl.onloadedmetadata = r; setTimeout(r, 3000); }); }
+    bvEl.currentTime = t[0]; await bvEl.play();
+    const iv = setInterval(() => { if (bvEl.currentTime >= t[1] || bvEl.paused) { clearInterval(iv); bvEl.pause(); } }, 30);
+    bv.stop = () => { clearInterval(iv); bvEl.pause(); bv.stop = null; };
+  } catch (e) { if (e && e.name === "NotAllowedError") soundBlocked("book audio"); else say(b.sentences[si].ja, 0.85); }
+}
+document.addEventListener("keydown", e => {
+  if (!bvOn() || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target || {}).tagName || "")) return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); bvGo(-1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); bvGo(1); }
+  else if ((e.key === "h" || e.key === "H") && bv.sel >= 0) bvPlay(bv.sel);
+  else if ((e.key === "e" || e.key === "E") && bv.sel >= 0) bvEn();
+});
 { const hdr = () => document.documentElement.style.setProperty("--hdr", (document.querySelector("header") || {offsetHeight: 48}).offsetHeight + "px");  // the history column sits below the top bar
   hdr(); addEventListener("resize", hdr); }
 { const q = new URLSearchParams(location.search).get("text"), m = location.hash.match(/^#\/text\/([\w-]+)/);
@@ -5874,7 +6670,8 @@ health(); setInterval(health, 30000);
   if (q && !SIM) history.replaceState(null, "", "/");
   if (SIM) setTimeout(simRun, 300);
   routing = true;  // the first view replaces the address instead of adding a Back step
-  (tid ? goHome().then(() => openText(tid)) : goHome()).catch(() => {}).finally(() => { routing = false; }); }
+  const bk = SIM ? null : location.hash.match(/^#\/book\/([\w-]+)/);
+  (tid ? goHome().then(() => openText(tid)) : bk ? goHome().then(() => openBook(bk[1])) : goHome()).catch(() => {}).finally(() => { routing = false; }); }
 </script>
 </body>
 </html>
